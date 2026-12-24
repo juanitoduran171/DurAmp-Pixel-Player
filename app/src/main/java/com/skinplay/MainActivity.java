@@ -25,6 +25,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
@@ -130,7 +131,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
                     if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                         updateHeart();
-                        listView.post(MainActivity.this::followCurrent);
+                        // justo antes de dibujar: si llega otro notifyDataSetChanged entre medio, se pierde el salto
+                        listView.postOnAnimation(MainActivity.this::followCurrent);
                         abButton.post(MainActivity.this::updateAb); // el servicio borra el A-B al cambiar de canción
                     }
                     skinView.invalidate();
@@ -294,11 +296,23 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         listView.setFastScrollEnabled(true);
         listView.setOnItemClickListener(this::onRowClick);
         listView.setOnItemLongClickListener(this::onRowLongClick);
+        // El dedo se mira aquí: al deslizar hasta el tope, ListView a veces no avisa SCROLL_STATE_IDLE
+        listView.setOnTouchListener((v, e) -> {
+            int a = e.getActionMasked();
+            if (a == MotionEvent.ACTION_DOWN) {
+                listTouched = true;
+                listScrolled = false;
+            } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                listTouched = false;
+                if (listScrolled) onListDragged();
+            }
+            return false;
+        });
         listView.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView v, int state) {
-                listTouched = state == SCROLL_STATE_TOUCH_SCROLL || state == SCROLL_STATE_FLING;
+                if (state == SCROLL_STATE_TOUCH_SCROLL) listScrolled = true;
                 // tras moverla a mano, sigue de nuevo solo si dejó la canción actual a la vista
-                if (!listTouched) followedRow = playingRow();
+                if (state == SCROLL_STATE_IDLE) onListDragged();
             }
             @Override public void onScroll(AbsListView v, int first, int visible, int total) {
                 if (frame != null) frame.invalidate();
@@ -373,8 +387,28 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         }
     }
 
+    private String markedArtist; // resaltado en la pestaña Artistas ("Más de …")
+
+    /** Va a la pestaña Artistas con ese artista marcado y a la vista, sin abrirlo. */
+    private void showArtist(String artist) {
+        hideKeyboard();
+        selectTab("artistas");
+        for (int i = 0; i < adapter.rows.size(); i++) {
+            Row r = adapter.rows.get(i);
+            // los grupos se juntan con COLLATOR: el nombre puede diferir en mayúsculas o tildes
+            if (r.kind != GROUP || Library.COLLATOR.compare(r.title, artist) != 0) continue;
+            markedArtist = r.title;
+            adapter.notifyDataSetChanged();
+            int pos = i;
+            listView.postOnAnimation(() -> listView.setSelectionFromTop(pos, listView.getHeight() / 3));
+            return;
+        }
+    }
+
     private void selectTab(String t) {
         tab = t;
+        markedArtist = null;
+        userAway = false;
         group = null;
         groupTracks = null;
         Library.prefs(this).edit().putString("tab", t).apply();
@@ -404,6 +438,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private void openGroup(String name) {
         groupScroll = listView.getFirstVisiblePosition();
         group = name;
+        userAway = false;
         refresh();
         listView.setSelection(0);
     }
@@ -542,7 +577,6 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         adapter.rows = rows;
         adapter.notifyDataSetChanged();
         updateBack();
-        listView.post(() -> followedRow = playingRow());
     }
 
     // ------------------------------------------------------------------ búsqueda
@@ -723,24 +757,39 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         return -1;
     }
 
-    private int followedRow = -1;   // la fila que sonaba la última vez que se miró
-    private boolean listTouched;    // el usuario está desplazando la lista
+    private boolean listTouched;    // el dedo está sobre la lista
+    private boolean listScrolled;   // con ese toque la desplazó
+    private boolean userAway;       // la movió a mano y dejó la canción actual fuera de la vista
+
+    private boolean rowVisible(int pos) {
+        int first = listView.getFirstVisiblePosition(), last = listView.getLastVisiblePosition();
+        View v = pos < first || pos > last ? null : listView.getChildAt(pos - first);
+        return v != null && v.getTop() >= 0 && v.getBottom() <= listView.getHeight();
+    }
+
+    /** El usuario terminó de mover la lista (con el dedo o con la barra del skin). */
+    @Override
+    public void onListDragged() {
+        listView.post(() -> {
+            int pos = playingRow();
+            userAway = pos >= 0 && (pos < listView.getFirstVisiblePosition() || pos > listView.getLastVisiblePosition());
+        });
+    }
 
     /**
-     * Al cambiar de canción la lista la sigue (como la lista del reproductor clásico), siempre que la
-     * anterior estuviera a la vista: si el usuario se fue a mirar otra parte, no se le mueve.
+     * Al cambiar de canción la lista la sigue (como la lista del reproductor clásico), salvo que el
+     * usuario la haya movido a mano para mirar otra parte.
      */
     private void followCurrent() {
         int pos = playingRow();
-        int first = listView.getFirstVisiblePosition(), last = listView.getLastVisiblePosition();
-        boolean wasVisible = followedRow < 0 || (followedRow >= first && followedRow <= last);
-        followedRow = pos;
-        if (pos < 0 || listTouched || !wasVisible) return;
-        View lastView = listView.getChildAt(last - first);
-        boolean fullyVisible = pos >= first && (pos < last
-                || (pos == last && lastView != null && lastView.getBottom() <= listView.getHeight()));
-        if (fullyVisible && pos > first) return;
-        listView.smoothScrollToPositionFromTop(pos, listView.getHeight() / 3, 300);
+        if (pos < 0 || listTouched) return;
+        if (rowVisible(pos)) {
+            userAway = false;
+            return;
+        }
+        if (userAway) return;
+        // directo, sin animación: en listas de miles de pistas tardaba en recorrerlas
+        listView.setSelectionFromTop(pos, listView.getHeight() / 3);
     }
 
     private String currentId() {
@@ -791,9 +840,11 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             Row r = rows.get(i);
             boolean playing = r.mediaId != null && r.mediaId.equals(currentId())
                     && (r.queueIndex < 0 || (ctl != null && r.queueIndex == ctl.getCurrentMediaItemIndex()));
+            boolean marked = r.kind == GROUP && markedArtist != null && tab.equals("artistas")
+                    && markedArtist.equals(r.title);
             h.title.setText(r.title);
-            h.title.setTextColor(r.kind == ACTION || r.kind == SECTION || playing ? skin.current : skin.normal);
-            h.title.setTypeface(null, playing || r.kind == SECTION ? Typeface.BOLD : Typeface.NORMAL);
+            h.title.setTextColor(r.kind == ACTION || r.kind == SECTION || playing || marked ? skin.current : skin.normal);
+            h.title.setTypeface(null, playing || marked || r.kind == SECTION ? Typeface.BOLD : Typeface.NORMAL);
             h.title.setTextSize(r.kind == SECTION ? 13 : 16);
             v.setMinimumHeight(r.kind == SECTION ? dp(36) : dp(52));
             h.detail.setText(r.detail == null ? "" : r.detail);
@@ -801,7 +852,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             h.detail.setTextColor(blend(skin.normal, skin.normalBg, 0.6f));
             h.right.setText(r.right == null ? "" : r.right);
             h.right.setTextColor(blend(skin.normal, skin.normalBg, 0.7f));
-            v.setBackgroundColor(playing ? skin.selectedBg : Color.TRANSPARENT);
+            v.setBackgroundColor(playing || marked ? skin.selectedBg : Color.TRANSPARENT);
             return v;
         }
     }
@@ -860,8 +911,11 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             return true;
         }
         if (r.kind == TRACK && r.queueIndex >= 0) {
-            dialog(r.title, new String[]{"Quitar de la lista"}, w -> {
-                if (ctl != null) ctl.removeMediaItem(r.queueIndex);
+            String[] items = r.track == null ? new String[]{"Quitar de la lista"}
+                    : new String[]{"Quitar de la lista", "Más de " + r.track.artist};
+            dialog(r.title, items, w -> {
+                if (w == 1) showArtist(r.track.artist);
+                else if (ctl != null) ctl.removeMediaItem(r.queueIndex);
             });
             return true;
         }
@@ -869,9 +923,10 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             List<Track> one = Collections.singletonList(r.track);
             boolean fav = Library.isFavorite(this, r.track.uri);
             dialog(r.title, new String[]{"Reproducir a continuación", "Añadir a la lista",
-                            fav ? "Quitar de favoritos" : "Agregar a favoritos"},
+                            fav ? "Quitar de favoritos" : "Agregar a favoritos", "Más de " + r.track.artist},
                     w -> {
-                        if (w == 2) Library.toggleFavorite(this, r.track.uri);
+                        if (w == 3) showArtist(r.track.artist);
+                        else if (w == 2) Library.toggleFavorite(this, r.track.uri);
                         else enqueue(one, w == 0);
                     });
             return true;
@@ -959,6 +1014,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (ctl == null || tracks == null || tracks.isEmpty()) return;
         List<MediaItem> items = new ArrayList<>(tracks.size());
         for (Track t : tracks) items.add(toItem(t));
+        userAway = false; // eligió qué sonar: la lista va a esa canción aunque la hubiera movido a mano
         if (shuffle) ctl.setShuffleModeEnabled(true);
         ctl.setMediaItems(items, start, C.TIME_UNSET);
         ctl.prepare();

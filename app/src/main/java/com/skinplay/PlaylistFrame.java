@@ -24,6 +24,8 @@ public class PlaylistFrame extends FrameLayout {
     public interface Host {
         /** add, rem, sel, misc, list, o un botón de transporte (prev, play, pause, stop, next, eject). */
         void onPlaylistButton(String id);
+        /** Se soltó la barra de desplazamiento del skin. */
+        void onListDragged();
     }
 
     // Medidas del marco en px del skin
@@ -296,6 +298,7 @@ public class PlaylistFrame extends FrameLayout {
                 }
                 // fallthrough
             case MotionEvent.ACTION_CANCEL:
+                if (dragging && host != null) host.onListDragged();
                 dragging = false;
                 pressed = null;
                 invalidate();
