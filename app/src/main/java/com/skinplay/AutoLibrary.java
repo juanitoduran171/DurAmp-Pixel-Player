@@ -96,7 +96,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
     @Override
     public MediaSession.ConnectionResult onConnect(MediaSession session, MediaSession.ControllerInfo controller) {
         androidx.media3.session.SessionCommands cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
-                .buildUpon().add(PlaybackService.FAV).build();
+                .buildUpon().add(PlaybackService.FAV).add(PlaybackService.SHUFFLE).build();
         return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(cmds)
                 .build();
@@ -106,6 +106,11 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
     public ListenableFuture<androidx.media3.session.SessionResult> onCustomCommand(
             MediaSession session, MediaSession.ControllerInfo controller,
             androidx.media3.session.SessionCommand command, Bundle args) {
+        if (PlaybackService.SHUFFLE.customAction.equals(command.customAction)) {
+            Player p = session.getPlayer();
+            p.setShuffleModeEnabled(!p.getShuffleModeEnabled());
+            return Futures.immediateFuture(new androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS));
+        }
         if (PlaybackService.FAV.customAction.equals(command.customAction)) {
             MediaItem cur = session.getPlayer().getCurrentMediaItem();
             if (cur != null) Library.toggleFavorite(ctx, cur.mediaId);
@@ -263,9 +268,27 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
             Track t = bar >= 0 ? Library.get(mediaId.substring(bar + 1)) : null;
             if (t != null) f.set(LibraryResult.ofItem(song(mediaId.substring(0, bar), t, null), null));
             else if (mediaId.equals(ROOT)) f.set(LibraryResult.ofItem(folder(ROOT, "Not-Win Amp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), null));
-            else f.set(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE));
+            else {
+                MediaItem dir = folderItem(mediaId);
+                f.set(dir != null ? LibraryResult.ofItem(dir, null)
+                        : LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE));
+            }
         });
         return f;
+    }
+
+    /**
+     * La carpeta con ese identificador. Media3 la pide al suscribirse: si no existe rechaza la
+     * suscripción y el auto no se entera de los cambios (p. ej. de Favoritos) hasta reconectar.
+     */
+    @Nullable
+    private MediaItem folderItem(String id) {
+        if (id.equals("more")) return folder("more", "Más", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+        for (MediaItem mi : rootChildren(null)) if (mi.mediaId.equals(id)) return mi;
+        if (id.startsWith("search:")) return null;
+        List<Track> l = tracks(id);
+        return l == null || l.isEmpty() ? null
+                : folder(id, id.substring(id.indexOf('/') + 1), count(l.size()), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
     }
 
     // ------------------------------------------------------------------ búsqueda

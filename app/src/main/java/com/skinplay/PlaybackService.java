@@ -87,7 +87,7 @@ public class PlaybackService extends MediaLibraryService {
                 if (item != null) Library.addHistory(PlaybackService.this, item.mediaId);
                 QueueStore.savePosition(PlaybackService.this, player);
                 if (item == null || !item.mediaId.equals(abItem)) abClear(); // otra canción: sin A-B
-                updateFavoriteButton();
+                updateButtons();
             }
 
             @Override
@@ -105,6 +105,7 @@ public class PlaybackService extends MediaLibraryService {
 
             @Override
             public void onShuffleModeEnabledChanged(boolean on) {
+                updateButtons();
                 QueueStore.savePosition(PlaybackService.this, player);
             }
 
@@ -125,7 +126,7 @@ public class PlaybackService extends MediaLibraryService {
                 .build();
         instance = this;
         Library.favoriteListeners.add(favChanged);
-        updateFavoriteButton();
+        updateButtons();
     }
 
     private ExoPlayer player;
@@ -134,12 +135,14 @@ public class PlaybackService extends MediaLibraryService {
     /** El servicio vivo (la app corre en el mismo proceso). */
     @Nullable static PlaybackService instance;
 
-    // ------------------------------------------------------------------ favoritos (corazón en el auto y la notificación)
+    // ------------------------------------------------------------------ corazón y aleatorio (auto y notificación)
 
     static final androidx.media3.session.SessionCommand FAV =
             new androidx.media3.session.SessionCommand("com.skinplay.FAV", android.os.Bundle.EMPTY);
+    static final androidx.media3.session.SessionCommand SHUFFLE =
+            new androidx.media3.session.SessionCommand("com.skinplay.SHUFFLE", android.os.Bundle.EMPTY);
     private final Runnable favChanged = () -> {
-        updateFavoriteButton();
+        updateButtons();
         if (session != null) session.notifyChildrenChanged("favorites", Library.favorites(this).size(), null);
     };
 
@@ -149,7 +152,7 @@ public class PlaybackService extends MediaLibraryService {
         return cur != null && Library.toggleFavorite(this, cur.mediaId);
     }
 
-    private void updateFavoriteButton() {
+    private void updateButtons() {
         if (session == null || player == null) return;
         MediaItem cur = player.getCurrentMediaItem();
         boolean on = cur != null && Library.isFavorite(this, cur.mediaId);
@@ -159,7 +162,14 @@ public class PlaybackService extends MediaLibraryService {
                 .setDisplayName(on ? "Quitar de favoritos" : "Agregar a favoritos")
                 .setSessionCommand(FAV)
                 .build();
-        session.setMediaButtonPreferences(com.google.common.collect.ImmutableList.of(b));
+        boolean sh = player.getShuffleModeEnabled();
+        androidx.media3.session.CommandButton mix = new androidx.media3.session.CommandButton.Builder(
+                sh ? androidx.media3.session.CommandButton.ICON_SHUFFLE_ON
+                        : androidx.media3.session.CommandButton.ICON_SHUFFLE_OFF)
+                .setDisplayName(sh ? "Desactivar aleatorio" : "Activar aleatorio")
+                .setSessionCommand(SHUFFLE)
+                .build();
+        session.setMediaButtonPreferences(com.google.common.collect.ImmutableList.of(b, mix));
     }
 
     // ------------------------------------------------------------------ repetición A-B
