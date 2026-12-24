@@ -1130,14 +1130,33 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         finishAndRemoveTask();
     }
 
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private long versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     private void about() {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Not-Win Amp")
-                .setMessage("Reproductor de música con skins clásicos (.wsz).\n\n"
+                .setTitle("Not-Win Amp " + versionName())
+                .setMessage("Reproductor de música con skins clásicos (.wsz).\n"
+                        + "Por Juanito Durán · versión " + versionName() + " (" + versionCode() + ")\n\n"
                         + "Carpeta: " + (Library.root(this) == null ? "(ninguna)" : Library.root(this))
                         + "\nPistas: " + Library.all().size()
                         + "\nSkin: " + skin.name
-                        + "\n\nToca el tiempo para ver lo que falta y el visor para cambiar el visualizador. EJECT abre este menú y PL la lista.")
+                        + "\n\nToca el tiempo para ver lo que falta y el visor para cambiar el visualizador. EJECT abre este menú y PL la lista."
+                        + "\n\nAnalizador de espectro: port de Seven Phases Spectrum Analyzer 1.09, "
+                        + "Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.")
                 .setPositiveButton("Aceptar", null)
                 .show();
     }
