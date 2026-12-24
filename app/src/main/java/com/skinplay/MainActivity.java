@@ -811,17 +811,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     // ------------------------------------------------------------------ reproducción
 
     private static MediaItem toItem(Track t) {
-        return new MediaItem.Builder()
-                .setMediaId(t.uri)
-                .setUri(t.uri)
-                .setMediaMetadata(new MediaMetadata.Builder()
-                        .setTitle(t.title)
-                        .setArtist(t.artist)
-                        .setAlbumTitle(t.album)
-                        .setGenre(t.genre)
-                        .setArtworkUri(Uri.parse("content://media/external/audio/albumart/" + t.albumId))
-                        .build())
-                .build();
+        return PlaybackService.toItem(t);
     }
 
     private void play(List<Track> tracks, int start, boolean shuffle) {

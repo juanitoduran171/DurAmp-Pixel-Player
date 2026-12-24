@@ -240,6 +240,13 @@ public class EqView extends View {
     private void setSlider(int which, float db) {
         if (which == -1) EqProcessor.preamp = db;
         else EqProcessor.gains[which] = db;
+        // Como el original: lo que se ajusta aparece en el marcador de la ventana principal
+        String v = (db > 0 ? "+" : "") + String.format(java.util.Locale.ROOT, "%.1f", db) + " dB";
+        if (which == -1) main.showStatus("Preamp: " + v);
+        else {
+            int f = EqProcessor.FREQS[which];
+            main.showStatus("EQ: " + (f >= 1000 ? f / 1000 + " kHz" : f + " Hz") + ": " + v);
+        }
         EqProcessor.changed();
         invalidate();
     }

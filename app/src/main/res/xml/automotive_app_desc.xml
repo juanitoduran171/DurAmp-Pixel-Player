@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Declara la app como reproductor de medios para Android Auto -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

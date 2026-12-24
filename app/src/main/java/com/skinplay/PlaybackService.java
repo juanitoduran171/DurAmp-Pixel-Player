@@ -18,20 +18,36 @@ import androidx.media3.exoplayer.audio.AudioSink;
 import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.audio.TeeAudioProcessor;
 import androidx.media3.session.MediaSession;
-import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.MediaLibraryService;
 
-import com.google.common.util.concurrent.Futures;
-import com.google.common.util.concurrent.ListenableFuture;
 
-import java.util.ArrayList;
-import java.util.List;
 
-/** Reproduce en segundo plano, con notificación y controles en la pantalla de bloqueo. */
-public class PlaybackService extends MediaSessionService {
+/**
+ * Reproduce en segundo plano, con notificación y controles en la pantalla de bloqueo. También expone la
+ * biblioteca (pestañas, búsqueda) a Android Auto y otros navegadores de medios: ver {@link AutoLibrary}.
+ */
+public class PlaybackService extends MediaLibraryService {
     /** Sesión de audio del reproductor, para abrir el ecualizador del sistema. */
     static volatile int audioSessionId = C.AUDIO_SESSION_ID_UNSET;
 
-    private MediaSession session;
+    private MediaLibrarySession session;
+
+    /** La pista como elemento del reproductor (mediaId = uri, que es lo que usan la lista y el historial). */
+    static MediaItem toItem(Track t) {
+        return new MediaItem.Builder()
+                .setMediaId(t.uri)
+                .setUri(t.uri)
+                .setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
+                        .setTitle(t.title)
+                        .setArtist(t.artist)
+                        .setAlbumTitle(t.album)
+                        .setGenre(t.genre)
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setArtworkUri(Uri.parse("content://media/external/audio/albumart/" + t.albumId))
+                        .build())
+                .build();
+    }
 
     @Override
     public void onCreate() {
@@ -75,27 +91,14 @@ public class PlaybackService extends MediaSessionService {
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
-        session = new MediaSession.Builder(this, player)
+        session = new MediaLibrarySession.Builder(this, player, new AutoLibrary(this))
                 .setSessionActivity(open)
-                .setCallback(new MediaSession.Callback() {
-                    @Override
-                    public ListenableFuture<List<MediaItem>> onAddMediaItems(
-                            MediaSession s, MediaSession.ControllerInfo c, List<MediaItem> items) {
-                        // La URI no siempre viaja con el MediaItem: se reconstruye desde mediaId.
-                        List<MediaItem> out = new ArrayList<>(items.size());
-                        for (MediaItem m : items) {
-                            out.add(m.localConfiguration != null ? m
-                                    : m.buildUpon().setUri(Uri.parse(m.mediaId)).build());
-                        }
-                        return Futures.immediateFuture(out);
-                    }
-                })
                 .build();
     }
 
     @Nullable
     @Override
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaLibrarySession onGetSession(MediaSession.ControllerInfo controllerInfo) {
         return session;
     }
 

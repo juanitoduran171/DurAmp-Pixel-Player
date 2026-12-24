@@ -69,6 +69,18 @@ public final class Library {
     public static Track get(String uri) { return uri == null ? null : byUri.get(uri); }
 
     /** Vuelve a leer la biblioteca en segundo plano; {@code done} corre en el hilo principal. */
+    private static final List<Runnable> waiters = new ArrayList<>();
+
+    /** Corre {@code r} (en el hilo principal) cuando la biblioteca esté cargada; si nadie la carga, la carga. */
+    public static void whenLoaded(Context ctx, Runnable r) {
+        if (loaded && !loading) {
+            r.run();
+            return;
+        }
+        waiters.add(r);
+        if (!loading) reload(ctx, null);
+    }
+
     public static void reload(Context ctx, Runnable done) {
         final Context app = ctx.getApplicationContext();
         final String root = root(app);
@@ -91,6 +103,9 @@ public final class Library {
                 loaded = true;
                 loading = false;
                 if (done != null) done.run();
+                List<Runnable> w = new ArrayList<>(waiters);
+                waiters.clear();
+                for (Runnable r : w) r.run();
             });
         });
     }

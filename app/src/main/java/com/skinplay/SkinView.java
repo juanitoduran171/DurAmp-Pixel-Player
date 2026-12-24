@@ -94,6 +94,11 @@ public class SkinView extends View {
     private String pressed;
     private boolean dragPos, dragVol, dragBal, remaining;
     private boolean longFired;
+    private long lastBalTap;
+
+    private String seekText(long dur) {
+        return "Ir a: " + Track.time((long) (posFrac * dur)) + "/" + Track.time(dur) + " (" + pct(posFrac) + ")";
+    }
     private final Runnable longEq = () -> {
         if (!"eq".equals(pressed) || host == null) return;
         longFired = true;
@@ -377,7 +382,35 @@ public class SkinView extends View {
         tp.setFakeBoldText(false);
     }
 
+    // Texto temporal en el marcador mientras se mueve un control ("Volumen: 52%"), como el original
+    private String status;
+    private long statusUntil;
+
+    /** Muestra {@code s} en lugar del título por un momento (se renueva en cada llamada). */
+    public void showStatus(String s) {
+        status = s;
+        statusUntil = SystemClock.uptimeMillis() + 1000;
+        invalidate();
+    }
+
+    private static String pct(float f) {
+        return Math.round(f * 100) + "%";
+    }
+
+    private static String balanceText(float b) {
+        return Math.abs(b) < 0.005f ? "Balance: centro"
+                : "Balance: " + pct(Math.abs(b)) + (b < 0 ? " izquierda" : " derecha");
+    }
+
     private void drawMarquee(Canvas c, int mode, long dur) {
+        if (status != null && SystemClock.uptimeMillis() < statusUntil) {
+            c.save();
+            c.clipRect(111, 27, 265, 33);
+            drawText(c, status, 111, 27);
+            c.restore();
+            return;
+        }
+        status = null;
         String text = "Not-Win Amp";
         if (player != null && player.getMediaItemCount() > 0) {
             MediaMetadata md = player.getMediaMetadata();
@@ -671,13 +704,26 @@ public class SkinView extends View {
                     }
                     dragPos = true;
                     posFrac = posAt(x);
+                    showStatus(seekText(dur));
                 } else if (pressed.equals("vol")) {
                     dragVol = true;
                     volFrac = volAt(x);
                     setSystemVolume(volFrac);
+                    showStatus("Volumen: " + pct(volFrac));
                 } else if (pressed.equals("bal")) {
-                    dragBal = true;
-                    setBalance(balAt(x));
+                    long now = SystemClock.uptimeMillis();
+                    if (now - lastBalTap < android.view.ViewConfiguration.getDoubleTapTimeout()) {
+                        // Doble toque: al centro
+                        lastBalTap = 0;
+                        setBalance(0);
+                        showStatus(balanceText(0));
+                        if (host != null) host.onBalanceChanged();
+                    } else {
+                        lastBalTap = now;
+                        dragBal = true;
+                        setBalance(balAt(x));
+                        showStatus(balanceText(EqProcessor.balance));
+                    }
                 } else if (pressed.equals("eq")) {
                     longFired = false;
                     postDelayed(longEq, android.view.ViewConfiguration.getLongPressTimeout());
@@ -686,12 +732,19 @@ public class SkinView extends View {
                 invalidate();
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (dragPos) posFrac = posAt(x);
+                if (dragPos) {
+                    posFrac = posAt(x);
+                    if (player != null) showStatus(seekText(player.getDuration()));
+                }
                 if (dragVol) {
                     volFrac = volAt(x);
                     setSystemVolume(volFrac);
+                    showStatus("Volumen: " + pct(volFrac));
                 }
-                if (dragBal) setBalance(balAt(x));
+                if (dragBal) {
+                    setBalance(balAt(x));
+                    showStatus(balanceText(EqProcessor.balance));
+                }
                 invalidate();
                 return true;
             case MotionEvent.ACTION_UP:
