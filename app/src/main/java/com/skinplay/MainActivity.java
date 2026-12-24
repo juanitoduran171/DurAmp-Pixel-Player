@@ -1,0 +1,1301 @@
+package com.skinplay;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.media.audiofx.AudioEffect;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
+import android.content.res.ColorStateList;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AbsListView;
+import android.widget.AdapterView;
+import android.widget.FrameLayout;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+
+import androidx.annotation.NonNull;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+
+import com.google.common.util.concurrent.ListenableFuture;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+public class MainActivity extends Activity implements SkinView.Host, PlaylistFrame.Host, EqView.Host {
+    private static final int REQ_FOLDER = 1, REQ_SKIN = 2, REQ_PERM = 3;
+
+    private static final String[][] TABS = {
+            {"artistas", "Artistas"}, {"generos", "Géneros"}, {"pistas", "Pistas"}, {"recientes", "Recientes"},
+            {"anadidos", "Añadidos"}, {"carpetas", "Carpetas"}, {"lista", "Lista"}};
+
+    private Skin skin;
+    private LinearLayout root, tabBar;
+    private SkinView skinView;
+    private PlaylistFrame frame;
+    private TextView header;
+    private ListView listView;
+    private final RowAdapter adapter = new RowAdapter();
+
+    private ListenableFuture<MediaController> controllerFuture;
+    private MediaController ctl;
+
+    private String tab = "artistas";
+    private String group;       // artista / género / carpeta abierta (null = lista de grupos)
+    private int groupScroll;
+    private List<Track> groupTracks; // grupo abierto desde la búsqueda (artista o álbum)
+    private EditText searchBox;
+    private String query = "";
+    // Al teclear solo se lanza la búsqueda (en segundo plano); la lista se arma una vez, con el resultado
+    private final Runnable runSearch = () -> {
+        if (Library.norm(query).trim().isEmpty() || !Library.isLoaded()) refresh();
+        else startSearch(query);
+    };
+    private List<Track> viewTracks = new ArrayList<>(); // pistas reproducibles de la vista actual
+    private Object backCallback;
+
+    // ------------------------------------------------------------------ ciclo de vida
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        tab = Library.prefs(this).getString("tab", "artistas");
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC); // botones de volumen = multimedia
+        skin = loadSavedSkin();
+        buildUi();
+        applySkin();
+        updateSearchBox(false);
+        if (!hasAudioPermission()) requestAudioPermission();
+        else if (Library.root(this) != null && !Library.isLoaded()) reloadLibrary(false);
+        refresh();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        skinView.start();
+        frame.start();
+        SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
+        controllerFuture = new MediaController.Builder(this, token).buildAsync();
+        controllerFuture.addListener(() -> {
+            try {
+                ctl = controllerFuture.get();
+            } catch (Exception e) {
+                return;
+            }
+            ctl.addListener(new Player.Listener() {
+                @Override
+                public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
+                    skinView.invalidate();
+                    frame.invalidate();
+                    if (events.contains(Player.EVENT_TIMELINE_CHANGED) && "lista".equals(tab)) refresh();
+                    else adapter.notifyDataSetChanged();
+                }
+            });
+            ctl.setVolume(1f); // el volumen lo maneja el sistema (barra del skin = volumen multimedia)
+            skinView.setPlayer(ctl);
+            frame.setPlayer(ctl);
+            refresh();
+        }, getMainExecutor());
+    }
+
+    @Override
+    protected void onStop() {
+        skinView.stop();
+        skinView.setPlayer(null);
+        frame.stop();
+        frame.setPlayer(null);
+        if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
+        controllerFuture = null;
+        ctl = null;
+        super.onStop();
+    }
+
+    // ------------------------------------------------------------------ interfaz
+
+    private int dp(float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
+    }
+
+    private EqView eqView;
+
+    private void buildUi() {
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOnApplyWindowInsetsListener((v, ins) -> {
+            v.setPadding(ins.getSystemWindowInsetLeft(), ins.getSystemWindowInsetTop(),
+                    ins.getSystemWindowInsetRight(), ins.getSystemWindowInsetBottom());
+            return ins.consumeSystemWindowInsets();
+        });
+
+        skinView = new SkinView(this);
+        skinView.setHost(this);
+        skinView.setVisMode(Library.prefs(this).getInt("vis", Vis.SPECTRUM));
+        root.addView(skinView, new LinearLayout.LayoutParams(-1, -2));
+
+        EqProcessor.load(this);
+        eqView = new EqView(this, skinView);
+        eqView.setHost(this);
+        eqView.setVisibility(Library.prefs(this).getBoolean("eq_shown", false) ? View.VISIBLE : View.GONE);
+        root.addView(eqView, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        ImageView lupa = new ImageView(this);
+        lupa.setImageResource(R.drawable.ic_search);
+        lupa.setTag("buscar");
+        lupa.setContentDescription("Buscar");
+        lupa.setScaleType(ImageView.ScaleType.CENTER);
+        lupa.setPadding(dp(16), 0, dp(16), 0);
+        lupa.setOnClickListener(v -> selectTab("buscar"));
+        for (String[] t : TABS) {
+            TextView tv = new TextView(this);
+            tv.setText(t[1]);
+            tv.setTag(t[0]);
+            tv.setTextSize(15);
+            tv.setPadding(dp(14), dp(11), dp(14), dp(11));
+            tv.setOnClickListener(v -> selectTab((String) v.getTag()));
+            tabBar.addView(tv);
+        }
+        hs.addView(tabBar);
+        bar.addView(lupa, new LinearLayout.LayoutParams(-2, -1)); // fija a la izquierda
+        bar.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView more = new TextView(this);
+        more.setText("⋮");
+        more.setTextSize(22);
+        more.setGravity(Gravity.CENTER);
+        more.setPadding(dp(14), 0, dp(14), 0);
+        more.setTag("more");
+        more.setOnClickListener(v -> onMenu());
+        bar.addView(more, new LinearLayout.LayoutParams(-2, -1));
+
+        header = new TextView(this);
+        header.setTextSize(13);
+        header.setPadding(dp(14), dp(6), dp(14), dp(6));
+        header.setSingleLine(true);
+        header.setEllipsize(TextUtils.TruncateAt.END);
+        header.setOnClickListener(v -> { if (group != null) closeGroup(); });
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        searchBox = new EditText(this);
+        searchBox.setHint("Buscar artistas, álbumes o pistas");
+        searchBox.setSingleLine(true);
+        searchBox.setTextSize(16);
+        searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        searchBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        searchBox.setVisibility(View.GONE);
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable e) {
+                query = e.toString();
+                group = null;
+                groupTracks = null;
+                listView.removeCallbacks(runSearch);
+                listView.postDelayed(runSearch, 250);
+            }
+        });
+        searchBox.setOnEditorActionListener((v, id, ev) -> {
+            hideKeyboard();
+            return true;
+        });
+        content.addView(searchBox, new LinearLayout.LayoutParams(-1, -2));
+        content.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        listView = new ListView(this);
+        listView.setAdapter(adapter);
+        listView.setDivider(null);
+        listView.setFastScrollEnabled(true);
+        listView.setOnItemClickListener(this::onRowClick);
+        listView.setOnItemLongClickListener(this::onRowLongClick);
+        listView.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override public void onScrollStateChanged(AbsListView v, int state) {}
+            @Override public void onScroll(AbsListView v, int first, int visible, int total) {
+                if (frame != null) frame.invalidate();
+            }
+        });
+        content.addView(listView, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        frame = new PlaylistFrame(this, skinView);
+        frame.setHost(this);
+        frame.setList(listView);
+        frame.addView(content, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        // Pestañas abajo: arriba quedan juntas la ventana principal y la lista, como en el reproductor clásico
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+
+        setContentView(root);
+    }
+
+    private void applySkin() {
+        skinView.setSkin(skin);
+        if (eqView != null) eqView.setSkin(skin);
+        frame.setSkin(skin);
+        frame.setBackgroundColor(skin.normalBg);
+        root.setBackgroundColor(skin.normalBg);
+        listView.setBackgroundColor(skin.normalBg);
+        listView.setCacheColorHint(skin.normalBg);
+        header.setTextColor(blend(skin.normal, skin.normalBg, 0.65f));
+        searchBox.setTextColor(skin.current);
+        searchBox.setHintTextColor(blend(skin.normal, skin.normalBg, 0.5f));
+        searchBox.setBackgroundColor(blend(skin.selectedBg, skin.normalBg, 0.55f));
+        header.setBackgroundColor(blend(skin.selectedBg, skin.normalBg, 0.35f));
+        getWindow().setStatusBarColor(skin.normalBg);
+        getWindow().setNavigationBarColor(skin.normalBg);
+        updateTabs();
+        adapter.notifyDataSetChanged();
+    }
+
+    private static int blend(int a, int b, float f) {
+        return Color.rgb(
+                Math.round(Color.red(a) * f + Color.red(b) * (1 - f)),
+                Math.round(Color.green(a) * f + Color.green(b) * (1 - f)),
+                Math.round(Color.blue(a) * f + Color.blue(b) * (1 - f)));
+    }
+
+    private void updateTabs() {
+        for (int i = 0; i < tabBar.getChildCount(); i++) {
+            View tv = tabBar.getChildAt(i);
+            boolean sel = tv.getTag().equals(tab);
+            if (tv instanceof TextView) {
+                ((TextView) tv).setTextColor(sel ? skin.current : skin.normal);
+                ((TextView) tv).setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+            } else if (tv instanceof ImageView) {
+                ((ImageView) tv).setImageTintList(ColorStateList.valueOf(sel ? skin.current : skin.normal));
+            }
+            tv.setBackgroundColor(sel ? skin.selectedBg : Color.TRANSPARENT);
+            if (sel) {
+                HorizontalScrollView hs = (HorizontalScrollView) tabBar.getParent();
+                hs.post(() -> hs.smoothScrollTo(Math.max(0, tv.getLeft() - (hs.getWidth() - tv.getWidth()) / 2), 0));
+            }
+        }
+        ViewGroup bar = (ViewGroup) tabBar.getParent().getParent();
+        View more = bar.findViewWithTag("more");
+        if (more instanceof TextView) ((TextView) more).setTextColor(skin.normal);
+        View lupa = bar.findViewWithTag("buscar");
+        if (lupa instanceof ImageView) {
+            boolean sel = tab.equals("buscar");
+            ((ImageView) lupa).setImageTintList(ColorStateList.valueOf(sel ? skin.current : skin.normal));
+            lupa.setBackgroundColor(sel ? skin.selectedBg : Color.TRANSPARENT);
+        }
+    }
+
+    private void selectTab(String t) {
+        tab = t;
+        group = null;
+        groupTracks = null;
+        Library.prefs(this).edit().putString("tab", t).apply();
+        updateTabs();
+        updateSearchBox(true);
+        refresh();
+        listView.setSelection(0);
+    }
+
+    private void updateSearchBox(boolean focus) {
+        boolean on = tab.equals("buscar");
+        searchBox.setVisibility(on ? View.VISIBLE : View.GONE);
+        if (on && focus) {
+            searchBox.requestFocus();
+            searchBox.post(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .showSoftInput(searchBox, InputMethodManager.SHOW_IMPLICIT));
+        } else if (!on) {
+            hideKeyboard();
+        }
+    }
+
+    private void hideKeyboard() {
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        searchBox.clearFocus();
+    }
+
+    private void openGroup(String name) {
+        groupScroll = listView.getFirstVisiblePosition();
+        group = name;
+        refresh();
+        listView.setSelection(0);
+    }
+
+    private void closeGroup() {
+        group = null;
+        groupTracks = null;
+        refresh();
+        listView.setSelection(groupScroll);
+    }
+
+    // ------------------------------------------------------------------ contenido de la lista
+
+    private static final int GROUP = 0, TRACK = 1, ACTION = 2, SECTION = 3;
+
+    private static final class Row {
+        int kind;
+        String title, detail, right, action;
+        Track track;
+        List<Track> tracks;
+        int queueIndex = -1;
+        String mediaId;
+    }
+
+    private Row action(String key, String title, List<Track> tracks) {
+        Row r = new Row();
+        r.kind = ACTION;
+        r.action = key;
+        r.title = title;
+        r.tracks = tracks;
+        return r;
+    }
+
+    private Row trackRow(Track t) {
+        Row r = new Row();
+        r.kind = TRACK;
+        r.track = t;
+        r.mediaId = t.uri;
+        r.title = t.title;
+        r.detail = t.artist + " · " + t.album;
+        r.right = Track.time(t.durationMs);
+        return r;
+    }
+
+    private void refresh() {
+        List<Row> rows = new ArrayList<>();
+        viewTracks = new ArrayList<>();
+        String head;
+        String tabName = tabName(tab);
+
+        if (!hasAudioPermission()) {
+            head = "Sin permiso";
+            rows.add(action("perm", "Permitir acceso a la música", null));
+        } else if (Library.root(this) == null) {
+            head = "Biblioteca vacía";
+            rows.add(action("pick", "Elegir la carpeta de música", null));
+        } else if (!Library.isLoaded()) {
+            head = "Cargando biblioteca…";
+        } else if (tab.equals("buscar")) {
+            head = buildSearch(rows);
+        } else if (tab.equals("lista")) {
+            int n = ctl == null ? 0 : ctl.getMediaItemCount();
+            head = "Lista de reproducción · " + n + (n == 1 ? " pista" : " pistas");
+            for (int i = 0; i < n; i++) {
+                MediaItem mi = ctl.getMediaItemAt(i);
+                Track t = Library.get(mi.mediaId);
+                Row r;
+                if (t != null) {
+                    r = trackRow(t);
+                } else {
+                    r = new Row();
+                    r.kind = TRACK;
+                    MediaMetadata md = mi.mediaMetadata;
+                    r.title = md.title == null ? mi.mediaId : md.title.toString();
+                    r.detail = md.artist == null ? "" : md.artist.toString();
+                    r.mediaId = mi.mediaId;
+                }
+                r.title = (i + 1) + ". " + r.title;
+                r.queueIndex = i;
+                rows.add(r);
+            }
+            if (n == 0) rows.add(action("none", "La lista está vacía: toca una canción para empezar", null));
+        } else if (tab.equals("artistas") || tab.equals("generos") || tab.equals("carpetas")) {
+            int kind = tab.equals("artistas") ? Library.ARTIST : tab.equals("generos") ? Library.GENRE : Library.FOLDER;
+            Map<String, List<Track>> groups = Library.group(this, kind);
+            if (group != null && groups.containsKey(group)) {
+                List<Track> ts = groups.get(group);
+                head = "‹  " + group + " · " + count(ts.size());
+                rows.add(action("playall", "▶  Reproducir todo", ts));
+                rows.add(action("shuffle", "⤨  Aleatorio", ts));
+                for (Track t : ts) {
+                    Row r = trackRow(t);
+                    if (kind == Library.ARTIST) r.detail = t.album;
+                    if (kind == Library.FOLDER) r.detail = t.artist;
+                    rows.add(r);
+                    viewTracks.add(t);
+                }
+            } else {
+                group = null;
+                head = tabName + " · " + groups.size();
+                for (Map.Entry<String, List<Track>> e : groups.entrySet()) {
+                    Row r = new Row();
+                    r.kind = GROUP;
+                    r.title = e.getKey();
+                    r.tracks = e.getValue();
+                    r.detail = count(e.getValue().size());
+                    r.right = "›";
+                    rows.add(r);
+                }
+            }
+        } else {
+            List<Track> ts = tab.equals("pistas") ? Library.all()
+                    : tab.equals("recientes") ? Library.recentlyPlayed(this)
+                    : Library.recentlyAdded(300);
+            head = tabName + " · " + count(ts.size());
+            if (!ts.isEmpty()) {
+                rows.add(action("playall", "▶  Reproducir todo", ts));
+                rows.add(action("shuffle", "⤨  Aleatorio", ts));
+            } else if (tab.equals("recientes")) {
+                rows.add(action("none", "Aún no has escuchado nada", null));
+            }
+            for (Track t : ts) {
+                rows.add(trackRow(t));
+                viewTracks.add(t);
+            }
+        }
+        if (Library.isLoaded() && Library.root(this) != null && Library.all().isEmpty() && !tab.equals("lista")) {
+            rows.clear();
+            rows.add(action("none", "No hay música en " + Library.root(this), null));
+            rows.add(action("pick", "Elegir otra carpeta", null));
+        }
+        header.setText(head);
+        adapter.rows = rows;
+        adapter.notifyDataSetChanged();
+        updateBack();
+    }
+
+    // ------------------------------------------------------------------ búsqueda
+
+    private static boolean matches(String text, String[] words) {
+        for (String w : words) if (!text.contains(w)) return false;
+        return true;
+    }
+
+    /** Resultado de una búsqueda, calculado en segundo plano. */
+    private static final class SearchResult {
+        final String query;
+        final List<String> artistNames = new ArrayList<>();
+        final Map<String, List<Track>> artists = new LinkedHashMap<>();
+        final List<List<Track>> albums = new ArrayList<>();
+        int artistCount, albumCount;
+        final List<Track> tracks = new ArrayList<>();
+        // Filas ya armadas (también en segundo plano), listas para mostrar
+        final List<Row> rows = new ArrayList<>();
+        String head;
+        SearchResult(String q) { query = q; }
+    }
+
+    private static final int MAX_GROUPS = 30, MAX_TRACKS = 300;
+    private final java.util.concurrent.ExecutorService searchExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile int searchGen;
+    private SearchResult searchResult;
+    private String searchRunning;
+
+    private void startSearch(String q) {
+        if (q.equals(searchRunning)) return;
+        searchRunning = q;
+        final int gen = ++searchGen;
+        final List<Track> all = Library.all();
+        searchExec.execute(() -> {
+            SearchResult r = computeSearch(q, all, gen);
+            if (r == null) return; // la reemplazó otra búsqueda
+            runOnUiThread(() -> {
+                if (gen != searchGen) return;
+                searchResult = r;
+                searchRunning = null;
+                if (tab.equals("buscar") && groupTracks == null) {
+                    refresh();
+                    listView.setSelection(0);
+                }
+            });
+        });
+    }
+
+    /** Corre fuera del hilo de la pantalla; devuelve null si ya no hace falta. */
+    private SearchResult computeSearch(String query, List<Track> all, int gen) {
+        String q = Library.norm(query).trim();
+        String[] words = q.split("\\s+");
+        String[] first = {words[0]};
+        SearchResult r = new SearchResult(query);
+        Map<Long, List<Track>> albums = new LinkedHashMap<>();
+        int i = 0;
+        for (Track t : all) {
+            if ((++i & 511) == 0 && gen != searchGen) return null;
+            if (matches(t.nArtist, words)) {
+                List<Track> l = r.artists.get(t.artist);
+                if (l == null) r.artists.put(t.artist, l = new ArrayList<>());
+                l.add(t);
+            }
+            if (matches(t.nAlbum, first) && matches(t.nAlbumArtist, words)) {
+                List<Track> l = albums.get(t.albumId);
+                if (l == null) albums.put(t.albumId, l = new ArrayList<>());
+                l.add(t);
+            }
+            if (r.tracks.size() < MAX_TRACKS && matches(t.nTitleArtist, words)) r.tracks.add(t);
+        }
+        Comparator<Track> albumOrder = (x, y) -> {
+            int c = Integer.compare(x.trackNo, y.trackNo);
+            return c != 0 ? c : Library.COLLATOR.compare(x.title, y.title);
+        };
+        r.artistCount = r.artists.size();
+        r.artistNames.addAll(r.artists.keySet());
+        Collections.sort(r.artistNames, Library.COLLATOR);
+        if (r.artistNames.size() > MAX_GROUPS) r.artistNames.subList(MAX_GROUPS, r.artistNames.size()).clear();
+        for (String n : r.artistNames) {
+            Collections.sort(r.artists.get(n), (x, y) -> {
+                int c = Library.COLLATOR.compare(x.album, y.album);
+                return c != 0 ? c : albumOrder.compare(x, y);
+            });
+        }
+        r.albumCount = albums.size();
+        r.albums.addAll(albums.values());
+        Collections.sort(r.albums, (x, y) -> Library.COLLATOR.compare(x.get(0).album, y.get(0).album));
+        if (r.albums.size() > MAX_GROUPS) r.albums.subList(MAX_GROUPS, r.albums.size()).clear();
+        for (List<Track> l : r.albums) Collections.sort(l, albumOrder);
+        if (gen != searchGen) return null;
+
+        if (!r.artistNames.isEmpty()) {
+            r.rows.add(section("ARTISTAS · " + r.artistCount));
+            for (String n : r.artistNames) {
+                List<Track> l = r.artists.get(n);
+                r.rows.add(groupRow(n, count(l.size()), l));
+            }
+        }
+        if (!r.albums.isEmpty()) {
+            r.rows.add(section("ÁLBUMES · " + r.albumCount));
+            for (List<Track> l : r.albums)
+                r.rows.add(groupRow(l.get(0).album, l.get(0).artist + " · " + count(l.size()), l));
+        }
+        if (!r.tracks.isEmpty()) {
+            r.rows.add(section("PISTAS · " + r.tracks.size() + (r.tracks.size() >= MAX_TRACKS ? "+" : "")));
+            for (Track t : r.tracks) r.rows.add(trackRow(t));
+        }
+        if (r.rows.isEmpty()) r.rows.add(section("Sin resultados para \"" + query.trim() + "\""));
+        int total = r.artistCount + r.albumCount + r.tracks.size();
+        r.head = "Buscar · " + total + (total == 1 ? " resultado" : " resultados");
+        return gen == searchGen ? r : null;
+    }
+
+    /** Llena la lista con artistas, álbumes y pistas que coinciden; devuelve el encabezado. */
+    private String buildSearch(List<Row> rows) {
+        if (group != null && groupTracks != null) {
+            rows.add(action("playall", "▶  Reproducir todo", groupTracks));
+            rows.add(action("shuffle", "⤨  Aleatorio", groupTracks));
+            for (Track t : groupTracks) {
+                rows.add(trackRow(t));
+                viewTracks.add(t);
+            }
+            return "‹  " + group + " · " + count(groupTracks.size());
+        }
+        String q = query.trim();
+        if (Library.norm(q).isEmpty()) {
+            rows.add(section("Escribe el nombre de un artista, álbum o canción"));
+            return "Buscar";
+        }
+        SearchResult r = searchResult;
+        if (r == null || !r.query.equals(query)) {
+            startSearch(query);
+            if (r == null) return "Buscando…"; // mientras tanto se queda vacía la primera vez
+        }
+        rows.addAll(r.rows);
+        viewTracks.addAll(r.tracks);
+        String head = r.head;
+        return r.query.equals(query) ? head : "Buscando…";
+    }
+
+    private Row section(String title) {
+        Row r = new Row();
+        r.kind = SECTION;
+        r.title = title;
+        return r;
+    }
+
+    private Row groupRow(String title, String detail, List<Track> tracks) {
+        Row r = new Row();
+        r.kind = GROUP;
+        r.title = title;
+        r.detail = detail;
+        r.tracks = tracks;
+        r.right = "›";
+        return r;
+    }
+
+    private static String count(int n) {
+        return n + (n == 1 ? " pista" : " pistas");
+    }
+
+    private static String tabName(String key) {
+        for (String[] t : TABS) if (t[0].equals(key)) return t[1];
+        return key;
+    }
+
+    private String currentId() {
+        if (ctl == null || ctl.getMediaItemCount() == 0) return null;
+        MediaItem mi = ctl.getCurrentMediaItem();
+        return mi == null ? null : mi.mediaId;
+    }
+
+    private final class RowAdapter extends BaseAdapter {
+        List<Row> rows = Collections.emptyList();
+
+        @Override public int getCount() { return rows.size(); }
+        @Override public Object getItem(int i) { return rows.get(i); }
+        @Override public long getItemId(int i) { return i; }
+
+        @Override
+        public View getView(int i, View v, ViewGroup parent) {
+            Holder h;
+            if (v == null) {
+                h = new Holder();
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(14), dp(9), dp(14), dp(9));
+                row.setMinimumHeight(dp(52));
+                LinearLayout texts = new LinearLayout(MainActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                h.title = new TextView(MainActivity.this);
+                h.title.setTextSize(16);
+                h.title.setSingleLine(true);
+                h.title.setEllipsize(TextUtils.TruncateAt.END);
+                h.detail = new TextView(MainActivity.this);
+                h.detail.setTextSize(12.5f);
+                h.detail.setSingleLine(true);
+                h.detail.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(h.title);
+                texts.addView(h.detail);
+                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
+                h.right = new TextView(MainActivity.this);
+                h.right.setTextSize(13);
+                h.right.setPadding(dp(10), 0, 0, 0);
+                row.addView(h.right);
+                row.setTag(h);
+                v = row;
+            } else {
+                h = (Holder) v.getTag();
+            }
+            Row r = rows.get(i);
+            boolean playing = r.mediaId != null && r.mediaId.equals(currentId())
+                    && (r.queueIndex < 0 || (ctl != null && r.queueIndex == ctl.getCurrentMediaItemIndex()));
+            h.title.setText(r.title);
+            h.title.setTextColor(r.kind == ACTION || r.kind == SECTION || playing ? skin.current : skin.normal);
+            h.title.setTypeface(null, playing || r.kind == SECTION ? Typeface.BOLD : Typeface.NORMAL);
+            h.title.setTextSize(r.kind == SECTION ? 13 : 16);
+            v.setMinimumHeight(r.kind == SECTION ? dp(36) : dp(52));
+            h.detail.setText(r.detail == null ? "" : r.detail);
+            h.detail.setVisibility(TextUtils.isEmpty(r.detail) ? View.GONE : View.VISIBLE);
+            h.detail.setTextColor(blend(skin.normal, skin.normalBg, 0.6f));
+            h.right.setText(r.right == null ? "" : r.right);
+            h.right.setTextColor(blend(skin.normal, skin.normalBg, 0.7f));
+            v.setBackgroundColor(playing ? skin.selectedBg : Color.TRANSPARENT);
+            return v;
+        }
+    }
+
+    private static final class Holder {
+        TextView title, detail, right;
+    }
+
+    // ------------------------------------------------------------------ toques en la lista
+
+    private void onRowClick(AdapterView<?> p, View v, int pos, long id) {
+        Row r = adapter.rows.get(pos);
+        switch (r.kind) {
+            case ACTION:
+                switch (r.action) {
+                    case "perm": requestAudioPermission(); break;
+                    case "pick": pickFolder(); break;
+                    case "playall": play(r.tracks, 0, false); break;
+                    case "shuffle": play(r.tracks, new Random().nextInt(r.tracks.size()), true); break;
+                }
+                break;
+            case GROUP:
+                if (tab.equals("buscar")) {
+                    hideKeyboard();
+                    groupScroll = listView.getFirstVisiblePosition();
+                    group = r.title;
+                    groupTracks = r.tracks;
+                    refresh();
+                    listView.setSelection(0);
+                } else {
+                    openGroup(r.title);
+                }
+                break;
+            case TRACK:
+                if (r.queueIndex >= 0) {
+                    if (ctl == null) return;
+                    ctl.seekTo(r.queueIndex, 0);
+                    if (ctl.getPlaybackState() == Player.STATE_IDLE) ctl.prepare();
+                    ctl.play();
+                } else if (r.track != null) {
+                    int idx = viewTracks.indexOf(r.track);
+                    play(viewTracks, Math.max(0, idx), false);
+                }
+                break;
+        }
+    }
+
+    private boolean onRowLongClick(AdapterView<?> p, View v, int pos, long id) {
+        Row r = adapter.rows.get(pos);
+        if (r.kind == GROUP) {
+            dialog(r.title, new String[]{"Reproducir", "Aleatorio", "Añadir a la lista"}, w -> {
+                if (w == 0) play(r.tracks, 0, false);
+                else if (w == 1) play(r.tracks, new Random().nextInt(r.tracks.size()), true);
+                else enqueue(r.tracks, false);
+            });
+            return true;
+        }
+        if (r.kind == TRACK && r.queueIndex >= 0) {
+            dialog(r.title, new String[]{"Quitar de la lista"}, w -> {
+                if (ctl != null) ctl.removeMediaItem(r.queueIndex);
+            });
+            return true;
+        }
+        if (r.kind == TRACK && r.track != null) {
+            List<Track> one = Collections.singletonList(r.track);
+            dialog(r.title, new String[]{"Reproducir a continuación", "Añadir a la lista"},
+                    w -> enqueue(one, w == 0));
+            return true;
+        }
+        return false;
+    }
+
+    private interface Choice { void on(int which); }
+
+    private void dialog(String title, String[] items, Choice c) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title)
+                .setItems(items, (d, w) -> c.on(w))
+                .show();
+    }
+
+    // ------------------------------------------------------------------ reproducción
+
+    private static MediaItem toItem(Track t) {
+        return new MediaItem.Builder()
+                .setMediaId(t.uri)
+                .setUri(t.uri)
+                .setMediaMetadata(new MediaMetadata.Builder()
+                        .setTitle(t.title)
+                        .setArtist(t.artist)
+                        .setAlbumTitle(t.album)
+                        .setGenre(t.genre)
+                        .setArtworkUri(Uri.parse("content://media/external/audio/albumart/" + t.albumId))
+                        .build())
+                .build();
+    }
+
+    private void play(List<Track> tracks, int start, boolean shuffle) {
+        if (ctl == null || tracks == null || tracks.isEmpty()) return;
+        List<MediaItem> items = new ArrayList<>(tracks.size());
+        for (Track t : tracks) items.add(toItem(t));
+        if (shuffle) ctl.setShuffleModeEnabled(true);
+        ctl.setMediaItems(items, start, C.TIME_UNSET);
+        ctl.prepare();
+        ctl.play();
+    }
+
+    private void enqueue(List<Track> tracks, boolean next) {
+        if (ctl == null) return;
+        List<MediaItem> items = new ArrayList<>();
+        for (Track t : tracks) items.add(toItem(t));
+        boolean empty = ctl.getMediaItemCount() == 0;
+        if (next && !empty) ctl.addMediaItems(ctl.getCurrentMediaItemIndex() + 1, items);
+        else ctl.addMediaItems(items);
+        if (empty) {
+            ctl.prepare();
+            ctl.play();
+        }
+        Toast.makeText(this, next ? "Sonará a continuación" : "Añadido a la lista", Toast.LENGTH_SHORT).show();
+    }
+
+    // ------------------------------------------------------------------ SkinView.Host
+
+    @Override
+    public void onMenu() {
+        dialog("Not-Win Amp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…", "Acerca de"}, w -> {
+            if (w == 0) pickFolder();
+            else if (w == 1) reloadLibrary(true);
+            else if (w == 2) chooseSkin();
+            else about();
+        });
+    }
+
+    @Override
+    public void onTogglePlaylist() {
+        if (tab.equals("lista")) selectTab(Library.prefs(this).getString("lastTab", "artistas"));
+        else {
+            Library.prefs(this).edit().putString("lastTab", tab).apply();
+            selectTab("lista");
+        }
+        skinView.invalidate();
+    }
+
+    @Override
+    public boolean isPlaylistShown() {
+        return "lista".equals(tab);
+    }
+
+    @Override
+    public void onEqualizer() {
+        showEq(eqView.getVisibility() != View.VISIBLE);
+    }
+
+    @Override
+    public boolean isEqShown() {
+        return eqView != null && eqView.getVisibility() == View.VISIBLE;
+    }
+
+    private void showEq(boolean show) {
+        eqView.setVisibility(show ? View.VISIBLE : View.GONE);
+        Library.prefs(this).edit().putBoolean("eq_shown", show).apply();
+        skinView.invalidate();
+    }
+
+    @Override
+    public void onBalanceChanged() {
+        EqProcessor.save(this);
+    }
+
+    // ------------------------------------------------------------------ EqView.Host
+
+    @Override
+    public void onEqClose() {
+        showEq(false);
+    }
+
+    @Override
+    public void onEqChanged() {
+        EqProcessor.save(this);
+        eqView.invalidate();
+    }
+
+    // Valores en dB (60 Hz … 16 kHz), aproximados a los del reproductor clásico
+    private static final String[] PRESET_NAMES = {"Plano", "Bajos", "Bajos y agudos", "Agudos", "Clásica", "Club",
+            "Dance", "Fiesta", "Pop", "Reggae", "Rock", "Ska", "Suave", "Techno"};
+    private static final float[][] PRESETS = {
+            {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+            {9.6f, 9.6f, 9.6f, 5.6f, 1.6f, -4, -8, -10.4f, -11.2f, -11.2f},
+            {7.2f, 5.6f, 0, -7.2f, -4.8f, 1.6f, 8, 11.2f, 12, 12},
+            {-9.6f, -9.6f, -9.6f, -4, 2.4f, 11.2f, 12, 12, 12, 12},
+            {0, 0, 0, 0, 0, 0, -7.2f, -7.2f, -7.2f, -9.6f},
+            {0, 0, 8, 5.6f, 5.6f, 5.6f, 3.2f, 0, 0, 0},
+            {9.6f, 7.2f, 2.4f, 0, 0, -5.6f, -7.2f, -7.2f, 0, 0},
+            {7.2f, 7.2f, 0, 0, 0, 0, 0, 0, 7.2f, 7.2f},
+            {-1.6f, 4.8f, 7.2f, 8, 5.6f, 0, -2.4f, -2.4f, -1.6f, -1.6f},
+            {0, 0, 0, -5.6f, 0, 6.4f, 6.4f, 0, 0, 0},
+            {8, 4.8f, -5.6f, -8, -3.2f, 4, 8.8f, 11.2f, 11.2f, 11.2f},
+            {-2.4f, -4.8f, -4, 0, 4, 5.6f, 8.8f, 9.6f, 11.2f, 9.6f},
+            {4.8f, 1.6f, 0, -2.4f, 0, 4, 8, 9.6f, 11.2f, 12},
+            {8, 5.6f, 0, -5.6f, -4.8f, 0, 8, 9.6f, 9.6f, 8.8f}};
+
+    @Override
+    public void onEqPresets() {
+        String[] items = new String[PRESET_NAMES.length + 1];
+        System.arraycopy(PRESET_NAMES, 0, items, 0, PRESET_NAMES.length);
+        items[PRESET_NAMES.length] = "Ecualizador del sistema…";
+        dialog("Presets", items, w -> {
+            if (w == PRESET_NAMES.length) {
+                onSystemEqualizer();
+                return;
+            }
+            System.arraycopy(PRESETS[w], 0, EqProcessor.gains, 0, 10);
+            EqProcessor.preamp = 0;
+            EqProcessor.enabled = true;
+            EqProcessor.changed();
+            onEqChanged();
+        });
+    }
+
+    @Override
+    public void onSystemEqualizer() {
+        Intent i = new Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
+                .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, getPackageName())
+                .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
+        if (PlaybackService.audioSessionId != C.AUDIO_SESSION_ID_UNSET)
+            i.putExtra(AudioEffect.EXTRA_AUDIO_SESSION, PlaybackService.audioSessionId);
+        try {
+            startActivityForResult(i, 99);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            // No hay, o la ROM no deja abrirlo desde otras apps (p. ej. el Dolby de RisingOS)
+            Toast.makeText(this, "No se pudo abrir el ecualizador del sistema; usa el de la app", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    public void onVisModeChanged(int mode) {
+        Library.prefs(this).edit().putInt("vis", mode).apply();
+        Toast.makeText(this, mode == Vis.SPECTRUM ? "Visualizador: espectro"
+                : mode == Vis.SCOPE ? "Visualizador: osciloscopio" : "Visualizador apagado", Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public void onMinimize() {
+        moveTaskToBack(true);
+    }
+
+    @Override
+    public void onClose() {
+        if (ctl != null) {
+            ctl.stop();
+            ctl.clearMediaItems();
+        }
+        finishAndRemoveTask();
+    }
+
+    private void about() {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Not-Win Amp")
+                .setMessage("Reproductor de música con skins clásicos (.wsz).\n\n"
+                        + "Carpeta: " + (Library.root(this) == null ? "(ninguna)" : Library.root(this))
+                        + "\nPistas: " + Library.all().size()
+                        + "\nSkin: " + skin.name
+                        + "\n\nToca el tiempo para ver lo que falta y el visor para cambiar el visualizador. EJECT abre este menú y PL la lista.")
+                .setPositiveButton("Aceptar", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ botones del marco de la lista
+
+    @Override
+    public void onPlaylistButton(String id) {
+        switch (id) {
+            case "add": addMenu(); break;
+            case "rem": removeMenu(); break;
+            case "sel": showCurrent(); break;
+            case "misc": miscMenu(); break;
+            case "list": onMenu(); break;
+            default: skinView.action(id); break;
+        }
+    }
+
+    private void addMenu() {
+        if (!Library.isLoaded() || Library.all().isEmpty()) {
+            pickFolder();
+            return;
+        }
+        dialog("Añadir a la lista", new String[]{"Una carpeta…", "Un artista…", "Un género…", "Toda la biblioteca"}, w -> {
+            if (w == 3) {
+                enqueue(Library.all(), false);
+                return;
+            }
+            int kind = w == 0 ? Library.FOLDER : w == 1 ? Library.ARTIST : Library.GENRE;
+            Map<String, List<Track>> groups = Library.group(this, kind);
+            String[] names = groups.keySet().toArray(new String[0]);
+            dialog(w == 0 ? "Carpetas" : w == 1 ? "Artistas" : "Géneros", names,
+                    k -> enqueue(groups.get(names[k]), false));
+        });
+    }
+
+    private void removeMenu() {
+        if (ctl == null || ctl.getMediaItemCount() == 0) return;
+        dialog("Quitar", new String[]{"Quitar la canción actual", "Dejar solo la canción actual", "Vaciar la lista"}, w -> {
+            int cur = ctl.getCurrentMediaItemIndex();
+            if (w == 0) {
+                ctl.removeMediaItem(cur);
+            } else if (w == 1) {
+                if (cur + 1 < ctl.getMediaItemCount()) ctl.removeMediaItems(cur + 1, ctl.getMediaItemCount());
+                if (cur > 0) ctl.removeMediaItems(0, cur);
+            } else {
+                ctl.stop();
+                ctl.clearMediaItems();
+            }
+        });
+    }
+
+    private void showCurrent() {
+        if (ctl == null || ctl.getMediaItemCount() == 0) return;
+        if (!tab.equals("lista")) {
+            Library.prefs(this).edit().putString("lastTab", tab).apply();
+            selectTab("lista");
+        }
+        int target = Math.max(0, ctl.getCurrentMediaItemIndex() - 2);
+        listView.post(() -> listView.setSelection(target));
+    }
+
+    private void miscMenu() {
+        if (ctl == null || ctl.getMediaItemCount() < 2) return;
+        dialog("Ordenar la lista", new String[]{"Por título", "Por artista", "Por carpeta y archivo",
+                "Invertir el orden", "Mezclar"}, w -> {
+            Comparator<MediaItem> cmp = null;
+            if (w == 0) cmp = (a, b) -> Library.COLLATOR.compare(titleOf(a), titleOf(b));
+            else if (w == 1) cmp = (a, b) -> {
+                int r = Library.COLLATOR.compare(artistOf(a), artistOf(b));
+                return r != 0 ? r : Library.COLLATOR.compare(titleOf(a), titleOf(b));
+            };
+            else if (w == 2) cmp = (a, b) -> Library.COLLATOR.compare(pathOf(a), pathOf(b));
+            reorder(cmp, w == 3, w == 4);
+        });
+    }
+
+    private static String titleOf(MediaItem m) {
+        Track t = Library.get(m.mediaId);
+        if (t != null) return t.title;
+        return m.mediaMetadata.title == null ? "" : m.mediaMetadata.title.toString();
+    }
+
+    private static String artistOf(MediaItem m) {
+        Track t = Library.get(m.mediaId);
+        if (t != null) return t.artist;
+        return m.mediaMetadata.artist == null ? "" : m.mediaMetadata.artist.toString();
+    }
+
+    private static String pathOf(MediaItem m) {
+        Track t = Library.get(m.mediaId);
+        return t != null ? t.path : m.mediaId;
+    }
+
+    /** Reordena la lista sin cortar la canción que suena. */
+    private void reorder(Comparator<MediaItem> cmp, boolean reverse, boolean shuffle) {
+        int n = ctl.getMediaItemCount(), cur = ctl.getCurrentMediaItemIndex();
+        List<int[]> order = new ArrayList<>();
+        List<MediaItem> items = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            items.add(ctl.getMediaItemAt(i));
+            order.add(new int[]{i});
+        }
+        if (cmp != null) {
+            final Comparator<MediaItem> c = cmp;
+            Collections.sort(order, (a, b) -> c.compare(items.get(a[0]), items.get(b[0])));
+        } else if (reverse) {
+            Collections.reverse(order);
+        } else if (shuffle) {
+            Collections.shuffle(order);
+        }
+        List<MediaItem> sorted = new ArrayList<>(n);
+        int newCur = 0;
+        for (int i = 0; i < n; i++) {
+            int[] o = order.get(i);
+            if (o[0] == cur) newCur = i;
+            sorted.add(items.get(o[0]));
+        }
+        long pos = ctl.getCurrentPosition();
+        boolean idle = ctl.getPlaybackState() == Player.STATE_IDLE;
+        ctl.setMediaItems(sorted, newCur, pos);
+        if (!idle) ctl.prepare();
+    }
+
+    // ------------------------------------------------------------------ carpeta de música
+
+    private void pickFolder() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        try {
+            startActivityForResult(i, REQ_FOLDER);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No se pudo abrir el selector de carpetas", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** "primary:Music/Rock" → /storage/emulated/0/Music/Rock ; "1A2B-3C4D:Musica" → /storage/1A2B-3C4D/Musica */
+    private static String treeToPath(Uri tree) {
+        String docId = DocumentsContract.getTreeDocumentId(tree);
+        int colon = docId.indexOf(':');
+        String vol = colon >= 0 ? docId.substring(0, colon) : docId;
+        String rel = colon >= 0 ? docId.substring(colon + 1) : "";
+        String base = "primary".equalsIgnoreCase(vol)
+                ? Environment.getExternalStorageDirectory().getPath()
+                : "/storage/" + vol;
+        while (rel.endsWith("/")) rel = rel.substring(0, rel.length() - 1);
+        return rel.isEmpty() ? base : base + "/" + rel;
+    }
+
+    /** @param announce mostrar cuántas pistas hay (solo si la persona lo pidió). */
+    private void reloadLibrary(boolean announce) {
+        if (!hasAudioPermission()) {
+            requestAudioPermission();
+            return;
+        }
+        Library.reload(this, () -> {
+            searchResult = null; // eran canciones de la carga anterior
+            refresh();
+            if (announce && Library.root(this) != null)
+                Toast.makeText(this, Library.all().size() + " pistas en la biblioteca", Toast.LENGTH_SHORT).show();
+        });
+        refresh();
+    }
+
+    // ------------------------------------------------------------------ skins
+
+    private File skinDir() {
+        File d = new File(getFilesDir(), "skins");
+        //noinspection ResultOfMethodCallIgnored
+        d.mkdirs();
+        return d;
+    }
+
+    private Skin loadSavedSkin() {
+        String name = Library.prefs(this).getString("skin", "");
+        if (!name.isEmpty()) {
+            try {
+                return Skin.load(new File(skinDir(), name));
+            } catch (Exception ignored) {
+            }
+        }
+        return Skin.builtIn();
+    }
+
+    private void chooseSkin() {
+        File[] files = skinDir().listFiles();
+        List<String> names = new ArrayList<>();
+        if (files != null) for (File f : files) names.add(f.getName());
+        Collections.sort(names, Library.COLLATOR);
+        List<String> items = new ArrayList<>();
+        items.add("Importar skin (.wsz)…");
+        items.add(skin.builtIn ? "● Predeterminada" : "Predeterminada");
+        String current = Library.prefs(this).getString("skin", "");
+        for (String n : names) {
+            String shown = n.replaceAll("(?i)\\.(wsz|zip)$", "");
+            items.add(n.equals(current) && !skin.builtIn ? "● " + shown : shown);
+        }
+        if (!skin.builtIn) items.add("Borrar el skin actual");
+        dialog("Skins", items.toArray(new String[0]), w -> {
+            if (w == 0) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_SKIN);
+            } else if (w == 1) {
+                setSkin(Skin.builtIn(), "");
+            } else if (w - 2 < names.size()) {
+                String n = names.get(w - 2);
+                try {
+                    setSkin(Skin.load(new File(skinDir(), n)), n);
+                } catch (Exception e) {
+                    Toast.makeText(this, "No se pudo cargar el skin", Toast.LENGTH_LONG).show();
+                }
+            } else {
+                //noinspection ResultOfMethodCallIgnored
+                new File(skinDir(), current).delete();
+                setSkin(Skin.builtIn(), "");
+            }
+        });
+    }
+
+    private void setSkin(Skin s, String file) {
+        skin = s;
+        Library.prefs(this).edit().putString("skin", file).apply();
+        applySkin();
+    }
+
+    private void importSkin(Uri uri) {
+        String name = "skin.wsz";
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+        } catch (Exception ignored) {
+        }
+        name = name.replaceAll("[/\\\\:*?\"<>|]", "_");
+        if (!name.toLowerCase().endsWith(".wsz") && !name.toLowerCase().endsWith(".zip")) name += ".wsz";
+        File out = new File(skinDir(), name);
+        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream os = new FileOutputStream(out)) {
+            if (in == null) throw new Exception();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        } catch (Exception e) {
+            Toast.makeText(this, "No se pudo leer el archivo", Toast.LENGTH_LONG).show();
+            return;
+        }
+        try {
+            setSkin(Skin.load(out), name);
+            Toast.makeText(this, "Skin \"" + skin.name + "\" aplicado", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            out.delete();
+            Toast.makeText(this, "No es un skin válido (.wsz)", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        if (req == REQ_FOLDER) {
+            String path = treeToPath(data.getData());
+            Library.setRoot(this, path);
+            group = null;
+            reloadLibrary(true);
+        } else if (req == REQ_SKIN) {
+            importSkin(data.getData());
+        }
+    }
+
+    // ------------------------------------------------------------------ permisos
+
+    private String audioPermission() {
+        return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO
+                : Manifest.permission.READ_EXTERNAL_STORAGE;
+    }
+
+    private boolean hasAudioPermission() {
+        return checkSelfPermission(audioPermission()) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestAudioPermission() {
+        List<String> perms = new ArrayList<>();
+        perms.add(audioPermission());
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS);
+        requestPermissions(perms.toArray(new String[0]), REQ_PERM);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, @NonNull String[] perms, @NonNull int[] results) {
+        if (req != REQ_PERM) return;
+        if (hasAudioPermission()) {
+            if (Library.root(this) != null) reloadLibrary(false);
+            else pickFolder();
+        }
+        refresh();
+    }
+
+    // ------------------------------------------------------------------ ATRÁS
+
+    private void updateBack() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        OnBackInvokedDispatcher d = getOnBackInvokedDispatcher();
+        if (group != null && backCallback == null) {
+            OnBackInvokedCallback cb = this::closeGroup;
+            d.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, cb);
+            backCallback = cb;
+        } else if (group == null && backCallback != null) {
+            d.unregisterOnBackInvokedCallback((OnBackInvokedCallback) backCallback);
+            backCallback = null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (group != null) closeGroup();
+        else super.onBackPressed();
+    }
+}
