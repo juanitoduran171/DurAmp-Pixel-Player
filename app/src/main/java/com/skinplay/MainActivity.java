@@ -130,6 +130,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
                     if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                         updateHeart();
+                        listView.post(MainActivity.this::followCurrent);
                         abButton.post(MainActivity.this::updateAb); // el servicio borra el A-B al cambiar de canción
                     }
                     skinView.invalidate();
@@ -294,7 +295,11 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         listView.setOnItemClickListener(this::onRowClick);
         listView.setOnItemLongClickListener(this::onRowLongClick);
         listView.setOnScrollListener(new AbsListView.OnScrollListener() {
-            @Override public void onScrollStateChanged(AbsListView v, int state) {}
+            @Override public void onScrollStateChanged(AbsListView v, int state) {
+                listTouched = state == SCROLL_STATE_TOUCH_SCROLL || state == SCROLL_STATE_FLING;
+                // tras moverla a mano, sigue de nuevo solo si dejó la canción actual a la vista
+                if (!listTouched) followedRow = playingRow();
+            }
             @Override public void onScroll(AbsListView v, int first, int visible, int total) {
                 if (frame != null) frame.invalidate();
             }
@@ -537,6 +542,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         adapter.rows = rows;
         adapter.notifyDataSetChanged();
         updateBack();
+        listView.post(() -> followedRow = playingRow());
     }
 
     // ------------------------------------------------------------------ búsqueda
@@ -702,6 +708,39 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private static String tabName(String key) {
         for (String[] t : TABS) if (t[0].equals(key)) return t[1];
         return key;
+    }
+
+    /** Fila de la canción que suena en la lista visible; -1 si no está. */
+    private int playingRow() {
+        String id = currentId();
+        if (id == null) return -1;
+        int qi = ctl.getCurrentMediaItemIndex();
+        List<Row> rows = adapter.rows;
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            if (id.equals(r.mediaId) && (r.queueIndex < 0 || r.queueIndex == qi)) return i;
+        }
+        return -1;
+    }
+
+    private int followedRow = -1;   // la fila que sonaba la última vez que se miró
+    private boolean listTouched;    // el usuario está desplazando la lista
+
+    /**
+     * Al cambiar de canción la lista la sigue (como la lista del reproductor clásico), siempre que la
+     * anterior estuviera a la vista: si el usuario se fue a mirar otra parte, no se le mueve.
+     */
+    private void followCurrent() {
+        int pos = playingRow();
+        int first = listView.getFirstVisiblePosition(), last = listView.getLastVisiblePosition();
+        boolean wasVisible = followedRow < 0 || (followedRow >= first && followedRow <= last);
+        followedRow = pos;
+        if (pos < 0 || listTouched || !wasVisible) return;
+        View lastView = listView.getChildAt(last - first);
+        boolean fullyVisible = pos >= first && (pos < last
+                || (pos == last && lastView != null && lastView.getBottom() <= listView.getHeight()));
+        if (fullyVisible && pos > first) return;
+        listView.smoothScrollToPositionFromTop(pos, listView.getHeight() / 3, 300);
     }
 
     private String currentId() {
