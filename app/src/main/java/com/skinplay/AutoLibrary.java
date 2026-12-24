@@ -413,6 +413,11 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         // Al darle "reproducir" desde el auto sin cola: lo último que sonó
         SettableFuture<MediaSession.MediaItemsWithStartPosition> f = SettableFuture.create();
         Library.whenLoaded(ctx, () -> {
+            QueueStore.Saved q = QueueStore.load(ctx); // primero, la cola que sonaba
+            if (q != null) {
+                f.set(new MediaSession.MediaItemsWithStartPosition(q.items, q.index, q.position));
+                return;
+            }
             List<MediaItem> out = new ArrayList<>();
             for (Track t : Library.recentlyPlayed(ctx)) out.add(PlaybackService.toItem(t));
             if (out.isEmpty()) for (Track t : Library.all()) out.add(PlaybackService.toItem(t));

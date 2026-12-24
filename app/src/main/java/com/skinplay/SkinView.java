@@ -46,6 +46,7 @@ public class SkinView extends View {
         void onMinimize();
         void onClose();
         void onVisModeChanged(int mode);
+        void onAnalyzer();           // mantener presionado el visualizador: analizador (modo oculto)
     }
 
     static final int W = 275, H = 116;
@@ -106,6 +107,14 @@ public class SkinView extends View {
         performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         invalidate();
         host.onSystemEqualizer();
+    };
+    private final Runnable longVis = () -> {
+        if (!"vis".equals(pressed) || host == null) return;
+        longFired = true;
+        pressed = null;
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        invalidate();
+        host.onAnalyzer();
     };
     private float posFrac, volFrac;
     private int marquee;
@@ -695,6 +704,7 @@ public class SkinView extends View {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 pressed = hit(x, y);
+                longFired = false; // si no, tras mantener presionado EQ o el visualizador los demás botones no responden
                 if (pressed == null) return false;
                 if (pressed.equals("pos")) {
                     long dur = player == null ? C.TIME_UNSET : player.getDuration();
@@ -727,6 +737,9 @@ public class SkinView extends View {
                 } else if (pressed.equals("eq")) {
                     longFired = false;
                     postDelayed(longEq, android.view.ViewConfiguration.getLongPressTimeout());
+                } else if (pressed.equals("vis")) {
+                    longFired = false;
+                    postDelayed(longVis, android.view.ViewConfiguration.getLongPressTimeout());
                 }
                 getParent().requestDisallowInterceptTouchEvent(true);
                 invalidate();
@@ -754,6 +767,7 @@ public class SkinView extends View {
                 // fallthrough
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longEq);
+                removeCallbacks(longVis);
                 pressed = null;
                 dragPos = dragVol = dragBal = false;
                 invalidate();

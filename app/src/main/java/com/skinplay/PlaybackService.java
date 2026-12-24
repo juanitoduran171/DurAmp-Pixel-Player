@@ -62,6 +62,7 @@ public class PlaybackService extends MediaLibraryService {
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .setAudioProcessors(new AudioProcessor[]{
+                                new TeeAudioProcessor(AnaTap.INSTANCE),   // analizador: el audio tal cual, sin EQ
                                 new EqProcessor(),                        // EQ, preamp y balance
                                 new TeeAudioProcessor(VisTap.INSTANCE)})  // el visualizador ve el audio ya ecualizado
                         .build();
@@ -84,8 +85,34 @@ public class PlaybackService extends MediaLibraryService {
             @Override
             public void onMediaItemTransition(@Nullable MediaItem item, int reason) {
                 if (item != null) Library.addHistory(PlaybackService.this, item.mediaId);
+                QueueStore.savePosition(PlaybackService.this, player);
+            }
+
+            @Override
+            public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
+                if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !restoring)
+                    QueueStore.saveQueue(PlaybackService.this, player);
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean playing) {
+                QueueStore.savePosition(PlaybackService.this, player);
+                handler.removeCallbacks(savePos);
+                if (playing) handler.postDelayed(savePos, 10_000);
+            }
+
+            @Override
+            public void onShuffleModeEnabledChanged(boolean on) {
+                QueueStore.savePosition(PlaybackService.this, player);
+            }
+
+            @Override
+            public void onRepeatModeChanged(int mode) {
+                QueueStore.savePosition(PlaybackService.this, player);
             }
         });
+        this.player = player;
+        restoreQueue();
 
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
@@ -94,6 +121,34 @@ public class PlaybackService extends MediaLibraryService {
         session = new MediaLibrarySession.Builder(this, player, new AutoLibrary(this))
                 .setSessionActivity(open)
                 .build();
+    }
+
+    private ExoPlayer player;
+    private boolean restoring;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable savePos = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null) return;
+            QueueStore.savePosition(PlaybackService.this, player);
+            if (player.isPlaying()) handler.postDelayed(this, 10_000);
+        }
+    };
+
+    /** Al abrir: lo último que sonaba, cargado y en pausa (si nadie puso otra cosa mientras tanto). */
+    private void restoreQueue() {
+        Library.whenLoaded(this, () -> {
+            if (player == null || player.getMediaItemCount() > 0) return;
+            QueueStore.Saved q = QueueStore.load(this);
+            if (q == null) return;
+            restoring = true;
+            player.setShuffleModeEnabled(q.shuffle);
+            player.setRepeatMode(q.repeat);
+            player.setMediaItems(q.items, q.index, q.position);
+            restoring = false;
+            player.setPlayWhenReady(false);
+            player.prepare();
+        });
     }
 
     @Nullable
@@ -105,6 +160,7 @@ public class PlaybackService extends MediaLibraryService {
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
         Player p = session == null ? null : session.getPlayer();
+        if (p != null) QueueStore.savePosition(this, p);
         if (p == null || !p.getPlayWhenReady() || p.getMediaItemCount() == 0
                 || p.getPlaybackState() == Player.STATE_ENDED) {
             stopSelf();
@@ -113,8 +169,10 @@ public class PlaybackService extends MediaLibraryService {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(savePos);
         if (session != null) {
             Player p = session.getPlayer();
+            QueueStore.savePosition(this, p);
             Intent fx = new Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION)
                     .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, audioSessionId)
                     .putExtra(AudioEffect.EXTRA_PACKAGE_NAME, getPackageName());

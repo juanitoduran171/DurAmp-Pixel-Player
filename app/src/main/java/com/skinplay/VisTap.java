@@ -46,7 +46,7 @@ public final class VisTap implements TeeAudioProcessor.AudioBufferSink {
     }
 
     /** Igual que DefaultAudioTrackBufferSizeProvider: 4 × mínimo, entre 250 y 750 ms; más ~50 ms del equipo. */
-    private static int estimateLatency(int rate, int channels) {
+    static int estimateLatency(int rate, int channels) {
         int cfg = channels == 1 ? AudioFormat.CHANNEL_OUT_MONO : AudioFormat.CHANNEL_OUT_STEREO;
         int outCh = channels == 1 ? 1 : 2;
         int frameBytes = 2 * outCh;

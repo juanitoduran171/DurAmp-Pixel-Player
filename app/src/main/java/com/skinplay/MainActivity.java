@@ -137,6 +137,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             skinView.setPlayer(ctl);
             frame.setPlayer(ctl);
             lyricsView.setPlayer(ctl);
+            analyzerView.setPlayer(ctl);
             refresh();
         }, getMainExecutor());
     }
@@ -146,6 +147,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         skinView.stop();
         skinView.setPlayer(null);
         lyricsView.setPlayer(null);
+        analyzerView.setPlayer(null);
         frame.stop();
         frame.setPlayer(null);
         if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
@@ -162,7 +164,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private EqView eqView;
     private LyricsView lyricsView;
-    private String panel = "lyrics"; // debajo de la ventana principal: "eq", "lyrics" o "none"
+    private AnalyzerView analyzerView;
+    private String panel = "lyrics"; // debajo de la ventana principal: "eq", "lyrics", "analyzer" o "none"
 
     private void buildUi() {
         root = new LinearLayout(this);
@@ -185,6 +188,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         lyricsView = new LyricsView(this, skinView);
         lyricsView.setHost(this);
         root.addView(lyricsView, new LinearLayout.LayoutParams(-1, -2));
+        analyzerView = new AnalyzerView(this, skinView);
+        root.addView(analyzerView, new LinearLayout.LayoutParams(-1, -2));
         android.content.SharedPreferences pr = Library.prefs(this);
         setPanel(pr.getString("panel", pr.getBoolean("eq_shown", false) ? "eq" : "lyrics"));
 
@@ -880,8 +885,17 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         panel = p;
         eqView.setVisibility("eq".equals(p) ? View.VISIBLE : View.GONE);
         lyricsView.setVisibility("lyrics".equals(p) ? View.VISIBLE : View.GONE);
-        Library.prefs(this).edit().putString("panel", p).remove("eq_shown").apply();
+        analyzerView.setVisibility("analyzer".equals(p) ? View.VISIBLE : View.GONE);
+        analyzerView.update();
+        // el analizador es un modo oculto: al volver a abrir la app se ve la carátula y letra
+        Library.prefs(this).edit().putString("panel", "analyzer".equals(p) ? "lyrics" : p).remove("eq_shown").apply();
         skinView.invalidate();
+    }
+
+    @Override
+    public void onAnalyzer() {
+        // modo oculto: mantener presionado el visualizador cambia carátula y letra ↔ analizador
+        setPanel("analyzer".equals(panel) ? "lyrics" : "analyzer");
     }
 
     @Override
