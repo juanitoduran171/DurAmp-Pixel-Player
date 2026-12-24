@@ -91,6 +91,25 @@ public class PlaybackService extends MediaLibraryService {
             }
 
             @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_READY) skipped = 0;
+            }
+
+            /** El archivo ya no existe (lo borraron por fuera): sigue con la siguiente. */
+            @Override
+            public void onPlayerError(androidx.media3.common.PlaybackException e) {
+                if (e.errorCode != androidx.media3.common.PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND) return;
+                MediaItem cur = player.getCurrentMediaItem();
+                Track t = cur == null ? null : Library.get(cur.mediaId);
+                if (t != null && !new java.io.File(t.path).exists())
+                    Library.rescan(PlaybackService.this, t.path, null); // que Android la quite de su índice
+                // el tope evita dar vueltas sin fin si faltan todas (p. ej. sin la tarjeta SD)
+                if (!player.hasNextMediaItem() || ++skipped >= Math.min(500, player.getMediaItemCount())) return;
+                player.seekToNextMediaItem();
+                player.prepare();
+            }
+
+            @Override
             public void onTimelineChanged(androidx.media3.common.Timeline timeline, int reason) {
                 if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED && !restoring)
                     QueueStore.saveQueue(PlaybackService.this, player);
@@ -121,16 +140,19 @@ public class PlaybackService extends MediaLibraryService {
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
-        session = new MediaLibrarySession.Builder(this, player, new AutoLibrary(this))
+        auto = new AutoLibrary(this);
+        session = new MediaLibrarySession.Builder(this, player, auto)
                 .setSessionActivity(open)
                 .build();
         instance = this;
         Library.favoriteListeners.add(favChanged);
+        Library.changeListeners.add(libChanged);
         updateButtons();
     }
 
     private ExoPlayer player;
     private boolean restoring;
+    private int skipped; // canciones seguidas saltadas porque su archivo no existe
 
     /** El servicio vivo (la app corre en el mismo proceso). */
     @Nullable static PlaybackService instance;
@@ -141,6 +163,11 @@ public class PlaybackService extends MediaLibraryService {
             new androidx.media3.session.SessionCommand("com.skinplay.FAV", android.os.Bundle.EMPTY);
     static final androidx.media3.session.SessionCommand SHUFFLE =
             new androidx.media3.session.SessionCommand("com.skinplay.SHUFFLE", android.os.Bundle.EMPTY);
+    private AutoLibrary auto;
+    /** Música nueva o borrada: el auto vuelve a pedir las carpetas que tiene abiertas. */
+    private final Runnable libChanged = () -> {
+        if (session != null) auto.notifyAll(session);
+    };
     private final Runnable favChanged = () -> {
         updateButtons();
         if (session != null) session.notifyChildrenChanged("favorites", Library.favorites(this).size(), null);
@@ -271,6 +298,7 @@ public class PlaybackService extends MediaLibraryService {
     public void onDestroy() {
         handler.removeCallbacks(savePos);
         Library.favoriteListeners.remove(favChanged);
+        Library.changeListeners.remove(libChanged);
         abClear();
         if (instance == this) instance = null;
         if (session != null) {

@@ -128,10 +128,27 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_BROWSABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM);
         extras.putInt(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_PLAYABLE, MediaConstants.EXTRAS_VALUE_CONTENT_STYLE_LIST_ITEM);
         extras.putBoolean("android.media.browse.SEARCH_SUPPORTED", true);
+        Library.check(ctx); // música que entró o salió mientras tanto
         rootParams = params; // trae el límite de pestañas de quien pregunta
         LibraryParams out = new LibraryParams.Builder().setExtras(extras).build();
         MediaItem root = folder(ROOT, "Not-Win Amp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
         return Futures.immediateFuture(LibraryResult.ofItem(root, out));
+    }
+
+    // Carpetas a las que alguien se suscribió, para avisar cuando cambia la biblioteca
+    private final java.util.Set<String> subscribed = new java.util.HashSet<>();
+
+    @Override
+    public ListenableFuture<LibraryResult<Void>> onSubscribe(MediaLibrarySession session,
+            MediaSession.ControllerInfo browser, String parentId, @Nullable LibraryParams params) {
+        subscribed.add(parentId);
+        return MediaLibrarySession.Callback.super.onSubscribe(session, browser, parentId, params);
+    }
+
+    /** Las carpetas suscritas cambiaron (Media3 avisa solo a quien siga suscrito a cada una). */
+    void notifyAll(MediaLibrarySession session) {
+        subscribed.removeIf(id -> session.getSubscribedControllers(id).isEmpty());
+        for (String id : new ArrayList<>(subscribed)) session.notifyChildrenChanged(id, Integer.MAX_VALUE, null);
     }
 
     /** Cuántas pestañas acepta quien pregunta (Android Auto suele aceptar 4); 0 = sin límite. */

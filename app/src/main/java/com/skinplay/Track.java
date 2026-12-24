@@ -42,6 +42,14 @@ public final class Track {
         this.genre = genre;
     }
 
+    /** Los mismos datos (para saber si la biblioteca cambió). */
+    boolean same(Track o) {
+        return o != null && id == o.id && albumId == o.albumId && durationMs == o.durationMs
+                && dateAdded == o.dateAdded && trackNo == o.trackNo && uri.equals(o.uri) && path.equals(o.path)
+                && title.equals(o.title) && artist.equals(o.artist) && album.equals(o.album)
+                && java.util.Objects.equals(genre, o.genre);
+    }
+
     public String fileName() {
         int i = path.lastIndexOf('/');
         return i >= 0 ? path.substring(i + 1) : path;

@@ -38,9 +38,10 @@ public final class Library {
     static final Collator COLLATOR = Collator.getInstance(new Locale("es"));
     static { COLLATOR.setStrength(Collator.PRIMARY); }
 
-    private static List<Track> tracks = Collections.emptyList();
-    private static Map<String, Track> byUri = Collections.emptyMap();
+    private static volatile List<Track> tracks = Collections.emptyList();
+    private static volatile Map<String, Track> byUri = Collections.emptyMap();
     private static boolean loaded, loading;
+    private static volatile String loadedRoot;
 
     private Library() {}
 
@@ -85,19 +86,21 @@ public final class Library {
         final Context app = ctx.getApplicationContext();
         final String root = root(app);
         loading = true;
+        watch(app);
         IO.execute(() -> {
             List<Track> list;
             try {
                 list = root == null ? new ArrayList<>() : scan(app, root);
             } catch (Exception e) {
-                list = new ArrayList<>();
+                // no se pudo leer: queda la que estaba, si es de la misma carpeta
+                list = new ArrayList<>(root != null && root.equals(loadedRoot) ? tracks : Collections.<Track>emptyList());
             }
-            Collections.sort(list, (a, b) -> COLLATOR.compare(a.title, b.title));
-            for (Track t : list) t.prepareSearch();
-            Map<String, Track> map = new HashMap<>();
-            for (Track t : list) map.put(t.uri, t);
+            loadedRoot = root;
+            final boolean changed = !sameAsLoaded(list);
+            final Map<String, Track> map = index(list);
             final List<Track> fl = Collections.unmodifiableList(list);
             MAIN.post(() -> {
+                boolean first = !loaded;
                 tracks = fl;
                 byUri = map;
                 loaded = true;
@@ -106,8 +109,129 @@ public final class Library {
                 List<Runnable> w = new ArrayList<>(waiters);
                 waiters.clear();
                 for (Runnable r : w) r.run();
+                if (changed && !first) notifyChanged();
             });
         });
+    }
+
+    /** Ordena por título y prepara la búsqueda (fuera del hilo principal). */
+    private static Map<String, Track> index(List<Track> list) {
+        Collections.sort(list, (a, b) -> COLLATOR.compare(a.title, b.title));
+        Map<String, Track> map = new HashMap<>();
+        for (Track t : list) {
+            if (t.nTitleArtist.isEmpty()) t.prepareSearch();
+            map.put(t.uri, t);
+        }
+        return map;
+    }
+
+    /** Compara con lo cargado; de paso reutiliza en {@code list} las pistas que siguen iguales. */
+    private static boolean sameAsLoaded(List<Track> list) {
+        Map<String, Track> old = byUri;
+        boolean same = list.size() == old.size();
+        for (int i = 0; i < list.size(); i++) {
+            Track o = old.get(list.get(i).uri);
+            if (list.get(i).same(o) && list.get(i).folder.equals(o.folder)) list.set(i, o);
+            else same = false;
+        }
+        return same;
+    }
+
+    // ------------------------------------------------------------------ cambios hechos por fuera
+
+    /** Avisos (hilo principal) cuando aparecen, cambian o desaparecen canciones. */
+    public static final List<Runnable> changeListeners = new ArrayList<>();
+    private static final long QUIET_MS = 3000, MAX_WAIT_MS = 20_000;
+    private static boolean watching;
+    private static long firstChange;
+
+    private static void notifyChanged() {
+        for (Runnable r : new ArrayList<>(changeListeners)) r.run();
+    }
+
+    /** Escucha a Android: al copiar o borrar música espera a que termine y relee una sola vez. */
+    private static void watch(Context app) {
+        if (watching) return;
+        watching = true;
+        final Runnable run = () -> {
+            firstChange = 0;
+            sync(app);
+        };
+        app.getContentResolver().registerContentObserver(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true,
+                new android.database.ContentObserver(MAIN) {
+                    @Override
+                    public void onChange(boolean self) {
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (firstChange == 0) firstChange = now;
+                        MAIN.removeCallbacks(run);
+                        MAIN.postDelayed(run, Math.max(0, Math.min(QUIET_MS, firstChange + MAX_WAIT_MS - now)));
+                    }
+                });
+    }
+
+    /** Relee en segundo plano y, solo si algo cambió, reemplaza la biblioteca y avisa. */
+    public static void sync(Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        final String root = root(app);
+        if (!loaded || root == null || !canRead(app)) return;
+        IO.execute(() -> {
+            List<Track> list;
+            try {
+                list = scan(app, root);
+            } catch (Exception e) {
+                return; // no se pudo leer: queda la que estaba
+            }
+            if (sameAsLoaded(list)) return;
+            Map<String, Track> map = index(list);
+            List<Track> fl = Collections.unmodifiableList(list);
+            MAIN.post(() -> {
+                if (!root.equals(root(app))) return; // eligió otra carpeta mientras tanto
+                tracks = fl;
+                byUri = map;
+                notifyChanged();
+            });
+        });
+    }
+
+    private static final long CHECK_EVERY_MS = 5 * 60_000;
+    private static long lastCheck;
+
+    /**
+     * Al abrir la app o conectar el auto: relee y además (cada 5 min como mucho) hace que Android revise
+     * la carpeta en el disco, por si una app de sincronización copió o borró sin avisar (1,5 s con 4400 pistas).
+     */
+    public static void check(Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        if (root(app) == null || !canRead(app)) return;
+        sync(app); // enseguida: cambios ya registrados mientras Android tenía dormida la app
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastCheck != 0 && now - lastCheck < CHECK_EVERY_MS) return;
+        lastCheck = now;
+        whenLoaded(app, () -> {
+            String root = root(app);
+            if (root != null && new File(root).isDirectory()) rescan(app, root, () -> sync(app)); // no sin la tarjeta SD
+        });
+    }
+
+    private static boolean canRead(Context c) {
+        return c.checkSelfPermission(Build.VERSION.SDK_INT >= 33 ? android.Manifest.permission.READ_MEDIA_AUDIO
+                : android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * Pide a Android que revise un archivo o carpeta en el disco, por si otra app copió o borró sin avisar.
+     * {@code done} corre en el hilo principal al terminar (o a los 30 s si Android no contesta).
+     */
+    public static void rescan(Context ctx, String path, Runnable done) {
+        final Runnable[] once = {done};
+        final Runnable end = () -> {
+            Runnable r = once[0];
+            once[0] = null;
+            if (r != null) r.run();
+        };
+        MAIN.postDelayed(end, 30_000);
+        android.media.MediaScannerConnection.scanFile(ctx.getApplicationContext(), new String[]{path}, null,
+                (p, uri) -> MAIN.post(end));
     }
 
     private static List<Track> scan(Context c, String root) {
@@ -124,7 +248,7 @@ public final class Library {
         List<Track> out = new ArrayList<>();
         try (Cursor cur = c.getContentResolver().query(base, proj.toArray(new String[0]),
                 MediaStore.Audio.Media.DATA + " LIKE ?", new String[]{rootSlash + "%"}, null)) {
-            if (cur == null) return out;
+            if (cur == null) throw new IllegalStateException("MediaStore no responde");
             while (cur.moveToNext()) {
                 long id = cur.getLong(0);
                 String path = cur.getString(7);

@@ -91,7 +91,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     // Al teclear solo se lanza la búsqueda (en segundo plano); la lista se arma una vez, con el resultado
     private final Runnable runSearch = () -> {
         if (Library.norm(query).trim().isEmpty() || !Library.isLoaded()) refresh();
-        else startSearch(query);
+        else startSearch(query, false);
     };
     private List<Track> viewTracks = new ArrayList<>(); // pistas reproducibles de la vista actual
     private Object backCallback;
@@ -110,11 +110,19 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (!hasAudioPermission()) requestAudioPermission();
         else if (Library.root(this) != null && !Library.isLoaded()) reloadLibrary(false);
         refresh();
+        Library.changeListeners.add(libChanged);
+    }
+
+    @Override
+    protected void onDestroy() {
+        Library.changeListeners.remove(libChanged);
+        super.onDestroy();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        Library.check(this); // música que entró o salió mientras tanto
         Library.favoriteListeners.add(favChanged);
         skinView.start();
         frame.start();
@@ -606,7 +614,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private SearchResult searchResult;
     private String searchRunning;
 
-    private void startSearch(String q) {
+    private void startSearch(String q, boolean keepPlace) {
         if (q.equals(searchRunning)) return;
         searchRunning = q;
         final int gen = ++searchGen;
@@ -619,6 +627,10 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 searchResult = r;
                 searchRunning = null;
                 if (tab.equals("buscar") && groupTracks == null) {
+                    if (keepPlace) {
+                        refreshInPlace();
+                        return;
+                    }
                     refresh();
                     listView.setSelection(0);
                 }
@@ -709,7 +721,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         }
         SearchResult r = searchResult;
         if (r == null || !r.query.equals(query)) {
-            startSearch(query);
+            startSearch(query, false);
             if (r == null) return "Buscando…"; // mientras tanto se queda vacía la primera vez
         }
         rows.addAll(r.rows);
@@ -938,6 +950,55 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private ImageView heart;
     private TextView abButton;
+    private List<Track> shownLibrary; // la carga con la que se armó la pantalla
+
+    /** Entró o salió música por fuera de la app: se actualiza lo que se ve sin mover la lista. */
+    private final Runnable libChanged = new Runnable() {
+        @Override
+        public void run() {
+            if (listTouched) { // no cambiarle las filas debajo del dedo
+                listView.removeCallbacks(this);
+                listView.postDelayed(this, 700);
+                return;
+            }
+            if (shownLibrary == Library.all()) return; // ya está al día
+            shownLibrary = Library.all();
+            if (groupTracks != null) {
+                List<Track> l = new ArrayList<>();
+                for (Track t : groupTracks) if (Library.get(t.uri) != null) l.add(Library.get(t.uri));
+                groupTracks = l.isEmpty() ? null : l;
+                if (l.isEmpty()) group = null;
+            }
+            refreshInPlace();
+            if (searchResult != null || searchRunning != null) { // buscar de nuevo; mientras, queda lo anterior
+                boolean keep = searchResult != null && searchResult.query.equals(query);
+                searchRunning = null;
+                startSearch(query, keep);
+            }
+        }
+    };
+
+    private static String rowKey(Row r) {
+        return r.kind + "|" + (r.track != null ? r.track.uri : r.mediaId != null ? r.mediaId : r.title) + "|" + r.queueIndex;
+    }
+
+    /** refresh() dejando a la vista las mismas filas, en el mismo lugar. */
+    private void refreshInPlace() {
+        List<Row> old = adapter.rows;
+        int first = listView.getFirstVisiblePosition(), n = listView.getChildCount();
+        int[] tops = new int[n];
+        for (int i = 0; i < n; i++) tops[i] = listView.getChildAt(i).getTop() - listView.getListPaddingTop();
+        refresh();
+        Map<String, Integer> pos = new java.util.HashMap<>();
+        for (int i = 0; i < adapter.rows.size(); i++) pos.put(rowKey(adapter.rows.get(i)), i);
+        for (int i = 0; i < n && first + i < old.size(); i++) {
+            Integer p = pos.get(rowKey(old.get(first + i)));
+            if (p == null) continue; // esa fila ya no está: se toma la siguiente como referencia
+            listView.setSelectionFromTop(p, tops[i]);
+            return;
+        }
+    }
+
     private final Runnable favChanged = () -> {
         updateHeart();
         if ("favoritos".equals(tab)) refresh();
@@ -1041,7 +1102,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     public void onMenu() {
         dialog("Not-Win Amp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…", "Acerca de"}, w -> {
             if (w == 0) pickFolder();
-            else if (w == 1) reloadLibrary(true);
+            else if (w == 1) updateLibrary();
             else if (w == 2) chooseSkin();
             else about();
         });
@@ -1361,6 +1422,19 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         return rel.isEmpty() ? base : base + "/" + rel;
     }
 
+    /** "Actualizar biblioteca": Android revisa la carpeta en el disco y luego se relee. */
+    private void updateLibrary() {
+        String root = Library.root(this);
+        if (root == null || !hasAudioPermission()) {
+            reloadLibrary(true);
+            return;
+        }
+        Toast.makeText(this, "Buscando cambios…", Toast.LENGTH_SHORT).show();
+        Library.rescan(this, root, () -> {
+            if (!isDestroyed()) reloadLibrary(true);
+        });
+    }
+
     /** @param announce mostrar cuántas pistas hay (solo si la persona lo pidió). */
     private void reloadLibrary(boolean announce) {
         if (!hasAudioPermission()) {
@@ -1368,8 +1442,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             return;
         }
         Library.reload(this, () -> {
-            searchResult = null; // eran canciones de la carga anterior
-            refresh();
+            libChanged.run();
             if (announce && Library.root(this) != null)
                 Toast.makeText(this, Library.all().size() + " pistas en la biblioteca", Toast.LENGTH_SHORT).show();
         });
