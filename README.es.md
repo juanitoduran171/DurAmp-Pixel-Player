@@ -75,7 +75,7 @@ DurAmp es gratis. Las donaciones son opcionales y no desbloquean nada.
 ## Créditos
 
 - Hecho por **Juanito Durán**.
-- Analizador de espectro: port de [Seven Phases Spectrum Analyzer](https://github.com/netphoria/spectrum-analyzer) 1.09, Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.
+- Analizador de espectro: port de [Seven Phases Spectrum Analyzer](https://github.com/seven-phases/spectrum-analyzer) 1.09, Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.
 - Reproducción: [AndroidX Media3](https://github.com/androidx/media).
 
 ## Licencia
