@@ -132,6 +132,7 @@ public class LyricsView extends View {
             genX[i] = x;
             genW[i] = e - x;
             x = e + 1;
+            trimGlyph(g, i);
         }
         useGen = true;
         LW = W - GEN_RIGHT - 3 - LX;
@@ -168,11 +169,37 @@ public class LyricsView extends View {
         c.restore();
     }
 
+    /**
+     * Quita las columnas vacías a los lados de una letra del alfabeto de gen.bmp: el skin las trae con
+     * márgenes y el título quedaba más espaciado que los de la lista y el ecualizador.
+     */
+    private void trimGlyph(Bitmap g, int i) {
+        int x0 = genX[i], w = genW[i];
+        // el color de fondo de la celda es el que más se repite
+        java.util.HashMap<Integer, Integer> n = new java.util.HashMap<>();
+        int fill = 0, best = -1;
+        for (int x = x0; x < x0 + w; x++)
+            for (int y = GEN_LETTERS_Y; y < GEN_LETTERS_Y + 7; y++) {
+                int c = g.getPixel(x, y), k = n.merge(c, 1, Integer::sum);
+                if (k > best) { best = k; fill = c; }
+            }
+        int l = x0, r = x0 + w - 1;
+        while (l < r && blankColumn(g, l, fill)) l++;
+        while (r > l && blankColumn(g, r, fill)) r--;
+        genX[i] = l;
+        genW[i] = r - l + 1;
+    }
+
+    private static boolean blankColumn(Bitmap g, int x, int fill) {
+        for (int y = GEN_LETTERS_Y; y < GEN_LETTERS_Y + 7; y++) if (g.getPixel(x, y) != fill) return false;
+        return true;
+    }
+
     private int genTextWidth(String t) {
         int w = 0;
         for (int i = 0; i < t.length(); i++) {
             int k = letter(t.charAt(i));
-            w += (k < 0 ? 4 : genW[k]) + 1;
+            w += (k < 0 ? 3 : genW[k]) + 1;
         }
         return Math.max(0, w - 1);
     }
@@ -186,7 +213,7 @@ public class LyricsView extends View {
     private void drawGenFrame(Canvas c) {
         String t = "CARATULA Y LETRA";
         int tw = genTextWidth(t);
-        int centerW = (int) Math.ceil(tw / 25f) * 25;          // relleno bajo el título, en piezas enteras
+        int centerW = tw + 6;                                  // relleno bajo el título: 3 px a cada lado, como la lista
         float cx = Math.round((W - centerW) / 2f);
         // Arriba: esquina | relleno | fin izq. | centro (título) | fin der. | relleno | esquina
         gtileH(c, 104, 0, 25, 20, 25, cx - 25, 0);
@@ -202,7 +229,7 @@ public class LyricsView extends View {
         float x = cx + (centerW - tw) / 2f;
         for (int i = 0; i < t.length(); i++) {
             int k = letter(t.charAt(i));
-            if (k < 0) { x += 5; continue; }
+            if (k < 0) { x += 4; continue; }
             src.set(genX[k], GEN_LETTERS_Y, genX[k] + genW[k], GEN_LETTERS_Y + 7);
             dst.set(x, 4, x + genW[k], 11);
             c.drawBitmap(g, src, dst, px);

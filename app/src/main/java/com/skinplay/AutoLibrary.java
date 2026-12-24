@@ -91,6 +91,29 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         return n == 1 ? "1 pista" : n + " pistas";
     }
 
+    // ------------------------------------------------------------------ corazón (favoritos)
+
+    @Override
+    public MediaSession.ConnectionResult onConnect(MediaSession session, MediaSession.ControllerInfo controller) {
+        androidx.media3.session.SessionCommands cmds = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .buildUpon().add(PlaybackService.FAV).build();
+        return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(cmds)
+                .build();
+    }
+
+    @Override
+    public ListenableFuture<androidx.media3.session.SessionResult> onCustomCommand(
+            MediaSession session, MediaSession.ControllerInfo controller,
+            androidx.media3.session.SessionCommand command, Bundle args) {
+        if (PlaybackService.FAV.customAction.equals(command.customAction)) {
+            MediaItem cur = session.getPlayer().getCurrentMediaItem();
+            if (cur != null) Library.toggleFavorite(ctx, cur.mediaId);
+            return Futures.immediateFuture(new androidx.media3.session.SessionResult(androidx.media3.session.SessionResult.RESULT_SUCCESS));
+        }
+        return Futures.immediateFuture(new androidx.media3.session.SessionResult(androidx.media3.session.SessionError.ERROR_NOT_SUPPORTED));
+    }
+
     // ------------------------------------------------------------------ raíz y carpetas
 
     @Override
@@ -115,8 +138,10 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
     private List<MediaItem> rootChildren(@Nullable LibraryParams params) {
         List<MediaItem> all = new ArrayList<>();
         all.add(folder("artists", "Artistas", null, MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS));
-        all.add(folder("genres", "Géneros", null, MediaMetadata.MEDIA_TYPE_FOLDER_GENRES));
+        // en el auto (4 pestañas) quedan a la vista Artistas, Favoritos y Pistas; lo demás en "Más"
+        all.add(folder("favorites", "Favoritos", count(Library.favorites(ctx).size()), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
         all.add(folder("tracks", "Pistas", count(Library.all().size()), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        all.add(folder("genres", "Géneros", null, MediaMetadata.MEDIA_TYPE_FOLDER_GENRES));
         all.add(folder("recent", "Recientes", "Reproducidas hace poco", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
         all.add(folder("added", "Añadidos", "Lo último que agregaste", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
         all.add(folder("folders", "Carpetas", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
@@ -215,6 +240,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         switch (id) {
             case "tracks": return Library.all();
             case "recent": return Library.recentlyPlayed(ctx);
+            case "favorites": return Library.favorites(ctx);
             case "added": return Library.recentlyAdded(MAX_ADDED);
         }
         int slash = id.indexOf('/');

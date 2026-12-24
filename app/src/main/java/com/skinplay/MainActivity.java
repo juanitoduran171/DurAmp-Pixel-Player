@@ -68,7 +68,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private static final String[][] TABS = {
             {"artistas", "Artistas"}, {"generos", "Géneros"}, {"pistas", "Pistas"}, {"recientes", "Recientes"},
-            {"anadidos", "Añadidos"}, {"carpetas", "Carpetas"}, {"lista", "Lista"}};
+            {"favoritos", "Favoritos"}, {"anadidos", "Añadidos"}, {"carpetas", "Carpetas"}, {"lista", "Lista"}};
 
     private Skin skin;
     private LinearLayout root, tabBar;
@@ -114,6 +114,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     @Override
     protected void onStart() {
         super.onStart();
+        Library.favoriteListeners.add(favChanged);
         skinView.start();
         frame.start();
         SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
@@ -127,12 +128,18 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             ctl.addListener(new Player.Listener() {
                 @Override
                 public void onEvents(@NonNull Player player, @NonNull Player.Events events) {
+                    if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                        updateHeart();
+                        abButton.post(MainActivity.this::updateAb); // el servicio borra el A-B al cambiar de canción
+                    }
                     skinView.invalidate();
                     frame.invalidate();
                     if (events.contains(Player.EVENT_TIMELINE_CHANGED) && "lista".equals(tab)) refresh();
                     else adapter.notifyDataSetChanged();
                 }
             });
+            updateHeart();
+            updateAb();
             ctl.setVolume(1f); // el volumen lo maneja el sistema (barra del skin = volumen multimedia)
             skinView.setPlayer(ctl);
             frame.setPlayer(ctl);
@@ -144,6 +151,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     @Override
     protected void onStop() {
+        Library.favoriteListeners.remove(favChanged);
         skinView.stop();
         skinView.setPlayer(null);
         lyricsView.setPlayer(null);
@@ -204,7 +212,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         lupa.setTag("buscar");
         lupa.setContentDescription("Buscar");
         lupa.setScaleType(ImageView.ScaleType.CENTER);
-        lupa.setPadding(dp(16), 0, dp(16), 0);
+        lupa.setPadding(dp(16), 0, dp(6), 0);
         lupa.setOnClickListener(v -> selectTab("buscar"));
         for (String[] t : TABS) {
             TextView tv = new TextView(this);
@@ -215,8 +223,26 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             tv.setOnClickListener(v -> selectTab((String) v.getTag()));
             tabBar.addView(tv);
         }
+        // A/B al final de todo: repetir un tramo (inicio, final y repite, borrar)
+        abButton = new TextView(this);
+        abButton.setText("A/B");
+        abButton.setTag("ab");
+        abButton.setTextSize(15);
+        abButton.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        abButton.setPadding(dp(16), dp(11), dp(16), dp(11));
+        abButton.setOnClickListener(v -> onAbPress());
+        tabBar.addView(abButton);
         hs.addView(tabBar);
+        // corazón junto a la lupa: favorita la canción que suena
+        heart = new ImageView(this);
+        heart.setImageResource(R.drawable.ic_heart_outline);
+        heart.setTag("heart");
+        heart.setContentDescription("Favorito");
+        heart.setScaleType(ImageView.ScaleType.CENTER);
+        heart.setPadding(dp(6), 0, dp(12), 0); // pegado a la lupa
+        heart.setOnClickListener(v -> onHeart());
         bar.addView(lupa, new LinearLayout.LayoutParams(-2, -1)); // fija a la izquierda
+        bar.addView(heart, new LinearLayout.LayoutParams(-2, -1));
         bar.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
         TextView more = new TextView(this);
         more.setText("⋮");
@@ -332,6 +358,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         ViewGroup bar = (ViewGroup) tabBar.getParent().getParent();
         View more = bar.findViewWithTag("more");
         if (more instanceof TextView) ((TextView) more).setTextColor(skin.normal);
+        updateHeart();
+        updateAb();
         View lupa = bar.findViewWithTag("buscar");
         if (lupa instanceof ImageView) {
             boolean sel = tab.equals("buscar");
@@ -484,6 +512,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         } else {
             List<Track> ts = tab.equals("pistas") ? Library.all()
                     : tab.equals("recientes") ? Library.recentlyPlayed(this)
+                    : tab.equals("favoritos") ? Library.favorites(this)
                     : Library.recentlyAdded(300);
             head = tabName + " · " + count(ts.size());
             if (!ts.isEmpty()) {
@@ -491,6 +520,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 rows.add(action("shuffle", "⤨  Aleatorio", ts));
             } else if (tab.equals("recientes")) {
                 rows.add(action("none", "Aún no has escuchado nada", null));
+            } else if (tab.equals("favoritos")) {
+                rows.add(action("none", "Toca el corazón mientras suena una canción para agregarla", null));
             }
             for (Track t : ts) {
                 rows.add(trackRow(t));
@@ -797,11 +828,77 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         }
         if (r.kind == TRACK && r.track != null) {
             List<Track> one = Collections.singletonList(r.track);
-            dialog(r.title, new String[]{"Reproducir a continuación", "Añadir a la lista"},
-                    w -> enqueue(one, w == 0));
+            boolean fav = Library.isFavorite(this, r.track.uri);
+            dialog(r.title, new String[]{"Reproducir a continuación", "Añadir a la lista",
+                            fav ? "Quitar de favoritos" : "Agregar a favoritos"},
+                    w -> {
+                        if (w == 2) Library.toggleFavorite(this, r.track.uri);
+                        else enqueue(one, w == 0);
+                    });
             return true;
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------ favoritos y A/B
+
+    private ImageView heart;
+    private TextView abButton;
+    private final Runnable favChanged = () -> {
+        updateHeart();
+        if ("favoritos".equals(tab)) refresh();
+        else adapter.notifyDataSetChanged();
+    };
+
+    @androidx.annotation.Nullable
+    private String currentUri() {
+        MediaItem mi = ctl == null ? null : ctl.getCurrentMediaItem();
+        return mi == null ? null : mi.mediaId;
+    }
+
+    private void onHeart() {
+        String uri = currentUri();
+        if (uri == null) {
+            Toast.makeText(this, "No hay ninguna canción sonando", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean on = Library.toggleFavorite(this, uri);
+        heart.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+        skinView.showStatus(on ? "Agregada a favoritos" : "Quitada de favoritos");
+    }
+
+    private void updateHeart() {
+        if (heart == null || skin == null) return;
+        String uri = currentUri();
+        boolean on = uri != null && Library.isFavorite(this, uri);
+        heart.setImageResource(on ? R.drawable.ic_heart : R.drawable.ic_heart_outline);
+        // mismo color que la lupa (verde en el skin base): relleno o vacío ya dice si es favorita
+        heart.setImageTintList(ColorStateList.valueOf(skin.normal));
+        heart.setAlpha(uri == null ? 0.45f : 1f);
+    }
+
+    private void onAbPress() {
+        PlaybackService s = PlaybackService.instance;
+        if (s == null || currentUri() == null) {
+            Toast.makeText(this, "Primero reproduce una canción", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int st = s.abPress();
+        abButton.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+        if (st == -1) skinView.showStatus("A-B: el final debe ir después de A");
+        else if (st == 1) skinView.showStatus("A-B: inicio " + Track.time(s.abStart()));
+        else if (st == 2) skinView.showStatus("A-B: " + Track.time(s.abStart()) + " a " + Track.time(s.abEnd()) + ", repitiendo");
+        else skinView.showStatus("A-B: borrado");
+        updateAb();
+    }
+
+    private void updateAb() {
+        if (abButton == null || skin == null) return;
+        PlaybackService s = PlaybackService.instance;
+        int st = s == null ? 0 : s.abState();
+        abButton.setText(st == 0 ? "A/B" : st == 1 ? "A-…" : "A-B");
+        abButton.setTextColor(st == 0 ? skin.normal : skin.current);
+        abButton.setBackgroundColor(st == 2 ? skin.selectedBg : st == 1 ? blend(skin.selectedBg, skin.normalBg, 0.5f) : Color.TRANSPARENT);
     }
 
     private interface Choice { void on(int which); }

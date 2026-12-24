@@ -255,6 +255,56 @@ public final class Library {
         p.edit().putString("history", TextUtils.join("\n", h)).apply();
     }
 
+    // ------------------------------------------------------------------ favoritos
+
+    /** Avisos (hilo principal) cuando cambian los favoritos, para el corazón de la app y del auto. */
+    public static final List<Runnable> favoriteListeners = new ArrayList<>();
+    private static java.util.LinkedHashSet<String> favs;
+
+    private static java.util.LinkedHashSet<String> favs(Context c) {
+        if (favs == null) {
+            favs = new java.util.LinkedHashSet<>();
+            for (String s : prefs(c).getString("favorites", "").split("\n")) if (!s.isEmpty()) favs.add(s);
+        }
+        return favs;
+    }
+
+    public static synchronized boolean isFavorite(Context c, String uri) {
+        return uri != null && favs(c).contains(uri);
+    }
+
+    /** Marca o desmarca; devuelve el estado nuevo. */
+    public static synchronized boolean toggleFavorite(Context c, String uri) {
+        if (TextUtils.isEmpty(uri)) return false;
+        java.util.LinkedHashSet<String> f = favs(c);
+        boolean on;
+        if (f.remove(uri)) {
+            on = false;
+        } else {
+            // las nuevas primero
+            java.util.LinkedHashSet<String> n = new java.util.LinkedHashSet<>();
+            n.add(uri);
+            n.addAll(f);
+            favs = f = n;
+            on = true;
+        }
+        prefs(c).edit().putString("favorites", TextUtils.join("\n", f)).apply();
+        MAIN.post(() -> {
+            for (Runnable r : new ArrayList<>(favoriteListeners)) r.run();
+        });
+        return on;
+    }
+
+    /** Favoritos, la última marcada primero. */
+    public static synchronized List<Track> favorites(Context c) {
+        List<Track> out = new ArrayList<>();
+        for (String s : favs(c)) {
+            Track t = byUri.get(s);
+            if (t != null) out.add(t);
+        }
+        return out;
+    }
+
     public static List<Track> recentlyPlayed(Context c) {
         List<Track> out = new ArrayList<>();
         for (String s : prefs(c).getString("history", "").split("\n")) {
