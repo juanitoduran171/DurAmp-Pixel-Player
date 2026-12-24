@@ -78,4 +78,8 @@ DurAmp es gratis. Las donaciones son opcionales y no desbloquean nada.
 - Analizador de espectro: port de [Seven Phases Spectrum Analyzer](https://github.com/netphoria/spectrum-analyzer) 1.09, Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.
 - Reproducción: [AndroidX Media3](https://github.com/androidx/media).
 
+## Licencia
+
+[MIT](LICENSE), Copyright (c) 2026 Juanito Durán. El analizador de espectro conserva su propio aviso MIT, indicado arriba.
+
 "Pixel" se refiere al estilo de pixel art. DurAmp no tiene relación con Google Pixel ni con Winamp. Las canciones, artistas y carátulas de las capturas son inventados.
