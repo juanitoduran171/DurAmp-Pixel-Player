@@ -291,7 +291,35 @@ public class PlaybackService extends MediaLibraryService {
         if (p == null || !p.getPlayWhenReady() || p.getMediaItemCount() == 0
                 || p.getPlaybackState() == Player.STATE_ENDED) {
             stopSelf();
+        } else if (stopOnClose(this)) {
+            // En el auto sigue sonando aunque cierren la app en el teléfono
+            boolean auto = false;
+            for (MediaSession.ControllerInfo c : session.getConnectedControllers())
+                auto |= "com.google.android.projection.gearhead".equals(c.getPackageName());
+            final boolean autoController = auto;
+            new Thread(() -> {
+                boolean car = inCar(autoController);
+                handler.post(() -> {
+                    if (!car && session != null) pauseAllPlayersAndStopSelf();
+                });
+            }).start();
         }
+    }
+
+    /** Ajuste del menú: quitar la app de recientes detiene la música (por defecto, sigue). */
+    static boolean stopOnClose(Context c) {
+        return Library.prefs(c).getBoolean("stopOnClose", false);
+    }
+
+    /** ¿Conectado a Android Auto? Es la consulta de androidx.car.app.connection.CarConnection. */
+    private boolean inCar(boolean autoController) {
+        try (android.database.Cursor c = getContentResolver().query(
+                Uri.parse("content://androidx.car.app.connection"), new String[]{"CarConnectionState"}, null, null, null)) {
+            if (c != null && c.moveToFirst()) return c.getInt(c.getColumnIndexOrThrow("CarConnectionState")) != 0;
+        } catch (RuntimeException e) {
+            // no contesta: se mira si Android Auto está usando la sesión
+        }
+        return autoController;
     }
 
     @Override

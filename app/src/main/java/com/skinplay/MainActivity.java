@@ -111,6 +111,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         else if (Library.root(this) != null && !Library.isLoaded()) reloadLibrary(false);
         refresh();
         Library.changeListeners.add(libChanged);
+        if (state == null) openSkinFrom(getIntent()); // si se recrea la pantalla no se importa otra vez
     }
 
     @Override
@@ -1100,11 +1101,17 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     @Override
     public void onMenu() {
-        dialog("Not-Win Amp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…", "Acerca de"}, w -> {
+        boolean stop = PlaybackService.stopOnClose(this);
+        dialog("Not-Win Amp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…",
+                "Detener al cerrar la app: " + (stop ? "sí" : "no"), "Acerca de"}, w -> {
             if (w == 0) pickFolder();
             else if (w == 1) updateLibrary();
             else if (w == 2) chooseSkin();
-            else about();
+            else if (w == 3) {
+                Library.prefs(this).edit().putBoolean("stopOnClose", !stop).apply();
+                Toast.makeText(this, stop ? "Al cerrar la app la música sigue sonando"
+                        : "Al cerrar la app se detiene la música (salvo en el auto)", Toast.LENGTH_LONG).show();
+            } else about();
         });
     }
 
@@ -1512,32 +1519,109 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         applySkin();
     }
 
-    private void importSkin(Uri uri) {
-        String name = "skin.wsz";
+    private static final int MAX_SKIN_BYTES = 30_000_000;
+
+    /**
+     * Copia el skin a la app (fuera del hilo principal) y solo lo guarda si es válido.
+     * @param ask preguntar si quiere usarlo (vino de otra app); si no, se aplica directo.
+     */
+    private void importSkin(Uri uri, boolean ask) {
+        new Thread(() -> {
+            String name = skinFileName(uri);
+            File tmp = new File(getCacheDir(), "importar-" + System.nanoTime() + ".wsz");
+            int error = 0;
+            Skin loaded = null;
+            try (InputStream in = getContentResolver().openInputStream(uri); OutputStream os = new FileOutputStream(tmp)) {
+                if (in == null) throw new java.io.IOException();
+                byte[] buf = new byte[16384];
+                int n, total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    if ((total += n) > MAX_SKIN_BYTES) throw new java.io.IOException();
+                    os.write(buf, 0, n);
+                }
+            } catch (Exception e) {
+                error = 1;
+            }
+            if (error == 0) {
+                try {
+                    Skin.load(tmp);
+                    File out = freeSkinFile(name, tmp);
+                    if (!out.exists() && !tmp.renameTo(out)) throw new java.io.IOException();
+                    name = out.getName();
+                    loaded = Skin.load(out);
+                } catch (Exception e) {
+                    error = 2;
+                }
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            final int err = error;
+            final Skin sk = loaded;
+            final String file = name;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (err != 0) {
+                    Toast.makeText(this, err == 1 ? "No se pudo leer el archivo"
+                            : "No es un skin válido (.wsz)", Toast.LENGTH_LONG).show();
+                } else if (ask) {
+                    askUseSkin(sk, file);
+                } else {
+                    setSkin(sk, file);
+                    Toast.makeText(this, "Skin \"" + sk.name + "\" aplicado", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
+    }
+
+    private String skinFileName(Uri uri) {
+        String name = null;
         try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-            if (c != null && c.moveToFirst() && c.getString(0) != null) name = c.getString(0);
+            if (c != null && c.moveToFirst()) name = c.getString(0);
         } catch (Exception ignored) {
         }
-        name = name.replaceAll("[/\\\\:*?\"<>|]", "_");
-        if (!name.toLowerCase().endsWith(".wsz") && !name.toLowerCase().endsWith(".zip")) name += ".wsz";
-        File out = new File(skinDir(), name);
-        try (InputStream in = getContentResolver().openInputStream(uri); OutputStream os = new FileOutputStream(out)) {
-            if (in == null) throw new Exception();
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
-        } catch (Exception e) {
-            Toast.makeText(this, "No se pudo leer el archivo", Toast.LENGTH_LONG).show();
-            return;
+        if (TextUtils.isEmpty(name)) name = uri.getLastPathSegment();
+        if (TextUtils.isEmpty(name)) name = "skin";
+        name = name.replaceAll("[/\\\\:*?\"<>|\\p{Cntrl}]", "_");
+        String ext = name.matches("(?i).*\\.(wsz|zip)") ? name.substring(name.length() - 4) : ".wsz";
+        String base = name.endsWith(ext) ? name.substring(0, name.length() - 4) : name;
+        return (base.length() > 60 ? base.substring(0, 60) : base) + ext;
+    }
+
+    /** Dónde guardarlo: el mismo archivo si ya estaba, o "nombre (2)" si hay otro distinto con ese nombre. */
+    private File freeSkinFile(String name, File content) throws java.io.IOException {
+        byte[] data = java.nio.file.Files.readAllBytes(content.toPath());
+        String base = name.substring(0, name.length() - 4), ext = name.substring(name.length() - 4);
+        for (int i = 1; ; i++) {
+            File f = new File(skinDir(), i == 1 ? name : base + " (" + i + ")" + ext);
+            if (!f.exists() || (f.length() == data.length
+                    && java.util.Arrays.equals(data, java.nio.file.Files.readAllBytes(f.toPath())))) return f;
         }
-        try {
-            setSkin(Skin.load(out), name);
-            Toast.makeText(this, "Skin \"" + skin.name + "\" aplicado", Toast.LENGTH_SHORT).show();
-        } catch (Exception e) {
-            //noinspection ResultOfMethodCallIgnored
-            out.delete();
-            Toast.makeText(this, "No es un skin válido (.wsz)", Toast.LENGTH_LONG).show();
-        }
+    }
+
+    private AlertDialog skinQuestion;
+
+    private void askUseSkin(Skin s, String file) {
+        if (skinQuestion != null) skinQuestion.dismiss(); // abrió otro sin contestar: queda el último
+        skinQuestion = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Skin \"" + s.name + "\"")
+                .setMessage("Se guardó en tus skins. ¿Quieres usarlo ahora?")
+                .setPositiveButton("Usar", (d, w) -> setSkin(s, file))
+                .setNegativeButton("Ahora no", null)
+                .show();
+    }
+
+    /** Abrieron un archivo .wsz desde otra app (archivos, descargas, WhatsApp…). */
+    private void openSkinFrom(Intent i) {
+        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null
+                || !"content".equals(i.getData().getScheme())
+                || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        importSkin(i.getData(), true);
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        openSkinFrom(i);
     }
 
     @Override
@@ -1550,7 +1634,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             group = null;
             reloadLibrary(true);
         } else if (req == REQ_SKIN) {
-            importSkin(data.getData());
+            importSkin(data.getData(), false);
         }
     }
 

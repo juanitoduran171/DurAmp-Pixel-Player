@@ -8,6 +8,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Para saber si está conectado a Android Auto -->
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+
     <application
         android:label="Not-Win Amp"
         android:icon="@mipmap/ic_launcher"
@@ -28,6 +33,27 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Abrir skins (.wsz) desde otras apps. Android no conoce la extensión: suele llegar como octet-stream -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-winamp-skin" />
+                <data android:mimeType="application/winamp-skin" />
+                <data android:mimeType="interface/x-winamp-skin" />
+                <data android:mimeType="interface/x-winamp3-skin" />
+            </intent-filter>
+            <!-- Con otro tipo (p. ej. zip), solo si la dirección termina en .wsz -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.wsz" />
+                <data android:pathPattern=".*\\..*\\.wsz" />
+                <data android:pathPattern=".*\\..*\\..*\\.wsz" />
+                <data android:pathPattern=".*\\.WSZ" />
             </intent-filter>
         </activity>
 
