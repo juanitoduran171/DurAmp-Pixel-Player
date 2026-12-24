@@ -63,7 +63,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-public class MainActivity extends Activity implements SkinView.Host, PlaylistFrame.Host, EqView.Host {
+public class MainActivity extends Activity implements SkinView.Host, PlaylistFrame.Host, EqView.Host, LyricsView.Host {
     private static final int REQ_FOLDER = 1, REQ_SKIN = 2, REQ_PERM = 3;
 
     private static final String[][] TABS = {
@@ -136,6 +136,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             ctl.setVolume(1f); // el volumen lo maneja el sistema (barra del skin = volumen multimedia)
             skinView.setPlayer(ctl);
             frame.setPlayer(ctl);
+            lyricsView.setPlayer(ctl);
             refresh();
         }, getMainExecutor());
     }
@@ -144,6 +145,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     protected void onStop() {
         skinView.stop();
         skinView.setPlayer(null);
+        lyricsView.setPlayer(null);
         frame.stop();
         frame.setPlayer(null);
         if (controllerFuture != null) MediaController.releaseFuture(controllerFuture);
@@ -159,6 +161,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     }
 
     private EqView eqView;
+    private LyricsView lyricsView;
+    private String panel = "lyrics"; // debajo de la ventana principal: "eq", "lyrics" o "none"
 
     private void buildUi() {
         root = new LinearLayout(this);
@@ -177,8 +181,12 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         EqProcessor.load(this);
         eqView = new EqView(this, skinView);
         eqView.setHost(this);
-        eqView.setVisibility(Library.prefs(this).getBoolean("eq_shown", false) ? View.VISIBLE : View.GONE);
         root.addView(eqView, new LinearLayout.LayoutParams(-1, -2));
+        lyricsView = new LyricsView(this, skinView);
+        lyricsView.setHost(this);
+        root.addView(lyricsView, new LinearLayout.LayoutParams(-1, -2));
+        android.content.SharedPreferences pr = Library.prefs(this);
+        setPanel(pr.getString("panel", pr.getBoolean("eq_shown", false) ? "eq" : "lyrics"));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -276,6 +284,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private void applySkin() {
         skinView.setSkin(skin);
         if (eqView != null) eqView.setSkin(skin);
+        if (lyricsView != null) lyricsView.setSkin(skin);
         frame.setSkin(skin);
         frame.setBackgroundColor(skin.normalBg);
         root.setBackgroundColor(skin.normalBg);
@@ -868,18 +877,26 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     @Override
     public void onEqualizer() {
-        showEq(eqView.getVisibility() != View.VISIBLE);
+        // EQ encendido → ventana del ecualizador; apagado → carátula y letra
+        setPanel("eq".equals(panel) ? "lyrics" : "eq");
     }
 
     @Override
     public boolean isEqShown() {
-        return eqView != null && eqView.getVisibility() == View.VISIBLE;
+        return "eq".equals(panel);
     }
 
-    private void showEq(boolean show) {
-        eqView.setVisibility(show ? View.VISIBLE : View.GONE);
-        Library.prefs(this).edit().putBoolean("eq_shown", show).apply();
+    private void setPanel(String p) {
+        panel = p;
+        eqView.setVisibility("eq".equals(p) ? View.VISIBLE : View.GONE);
+        lyricsView.setVisibility("lyrics".equals(p) ? View.VISIBLE : View.GONE);
+        Library.prefs(this).edit().putString("panel", p).remove("eq_shown").apply();
         skinView.invalidate();
+    }
+
+    @Override
+    public void onLyricsClose() {
+        setPanel("none");
     }
 
     @Override
@@ -891,7 +908,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     @Override
     public void onEqClose() {
-        showEq(false);
+        setPanel("lyrics");
     }
 
     @Override
