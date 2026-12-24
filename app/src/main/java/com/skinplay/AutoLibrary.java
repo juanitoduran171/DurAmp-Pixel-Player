@@ -88,7 +88,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
     }
 
     private static String count(int n) {
-        return n == 1 ? "1 pista" : n + " pistas";
+        return Tr.tracks(n);
     }
 
     // ------------------------------------------------------------------ corazón (favoritos)
@@ -131,7 +131,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         Library.check(ctx); // música que entró o salió mientras tanto
         rootParams = params; // trae el límite de pestañas de quien pregunta
         LibraryParams out = new LibraryParams.Builder().setExtras(extras).build();
-        MediaItem root = folder(ROOT, "Duramp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+        MediaItem root = folder(ROOT, "DurAmp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
         return Futures.immediateFuture(LibraryResult.ofItem(root, out));
     }
 
@@ -159,20 +159,20 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
 
     private List<MediaItem> rootChildren(@Nullable LibraryParams params) {
         List<MediaItem> all = new ArrayList<>();
-        all.add(folder("artists", "Artistas", null, MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS));
+        all.add(folder("artists", Tr.s("Artistas", "Artists"), null, MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS));
         // en el auto (4 pestañas) quedan a la vista Artistas, Favoritos y Pistas; lo demás en "Más"
-        all.add(folder("favorites", "Favoritos", count(Library.favorites(ctx).size()), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
-        all.add(folder("tracks", "Pistas", count(Library.all().size()), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
-        all.add(folder("genres", "Géneros", null, MediaMetadata.MEDIA_TYPE_FOLDER_GENRES));
-        all.add(folder("recent", "Recientes", "Reproducidas hace poco", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
-        all.add(folder("added", "Añadidos", "Lo último que agregaste", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
-        all.add(folder("folders", "Carpetas", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
-        all.add(folder("queue", "Lista", "Lo que está sonando", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
+        all.add(folder("favorites", Tr.s("Favoritos", "Favorites"), count(Library.favorites(ctx).size()), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
+        all.add(folder("tracks", Tr.s("Pistas", "Tracks"), count(Library.all().size()), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        all.add(folder("genres", Tr.s("Géneros", "Genres"), null, MediaMetadata.MEDIA_TYPE_FOLDER_GENRES));
+        all.add(folder("recent", Tr.s("Recientes", "Recent"), Tr.s("Reproducidas hace poco", "Recently played"), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        all.add(folder("added", Tr.s("Añadidos", "Added"), Tr.s("Lo último que agregaste", "Your latest additions"), MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        all.add(folder("folders", Tr.s("Carpetas", "Folders"), null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        all.add(folder("queue", Tr.s("Lista", "Playlist"), Tr.s("Lo que está sonando", "Now playing"), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS));
         int limit = rootLimit(params);
         if (limit <= 0 || limit >= all.size()) return all;
         // Pocas pestañas: las principales y el resto dentro de "Más"
         List<MediaItem> out = new ArrayList<>(all.subList(0, Math.max(1, limit - 1)));
-        out.add(folder("more", "Más", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
+        out.add(folder("more", Tr.s("Más", "More"), null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED));
         return out;
     }
 
@@ -239,10 +239,10 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         if (tracks == null) return null;
         List<MediaItem> out = new ArrayList<>();
         if (!tracks.isEmpty() && !id.equals("tracks")) {
-            out.add(action("play|" + id, "Reproducir todo", count(tracks.size())));
-            if (tracks.size() > 1) out.add(action("shuffle|" + id, "Aleatorio", count(tracks.size())));
+            out.add(action("play|" + id, Tr.s("Reproducir todo", "Play all"), count(tracks.size())));
+            if (tracks.size() > 1) out.add(action("shuffle|" + id, Tr.s("Aleatorio", "Shuffle"), count(tracks.size())));
         } else if (!tracks.isEmpty()) {
-            out.add(action("shuffle|" + id, "Aleatorio", "Toda la biblioteca"));
+            out.add(action("shuffle|" + id, Tr.s("Aleatorio", "Shuffle"), Tr.s("Toda la biblioteca", "Whole library")));
         }
         for (Track t : tracks) out.add(song(id, t, null));
         return out;
@@ -284,7 +284,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
             int bar = mediaId.lastIndexOf('|');
             Track t = bar >= 0 ? Library.get(mediaId.substring(bar + 1)) : null;
             if (t != null) f.set(LibraryResult.ofItem(song(mediaId.substring(0, bar), t, null), null));
-            else if (mediaId.equals(ROOT)) f.set(LibraryResult.ofItem(folder(ROOT, "Duramp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), null));
+            else if (mediaId.equals(ROOT)) f.set(LibraryResult.ofItem(folder(ROOT, "DurAmp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), null));
             else {
                 MediaItem dir = folderItem(mediaId);
                 f.set(dir != null ? LibraryResult.ofItem(dir, null)
@@ -300,7 +300,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
      */
     @Nullable
     private MediaItem folderItem(String id) {
-        if (id.equals("more")) return folder("more", "Más", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+        if (id.equals("more")) return folder("more", Tr.s("Más", "More"), null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
         for (MediaItem mi : rootChildren(null)) if (mi.mediaId.equals(id)) return mi;
         if (id.startsWith("search:")) return null;
         List<Track> l = tracks(id);
@@ -335,7 +335,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         if (q.isEmpty()) return out;
         String[] words = q.split("\\s+");
         Bundle artists = new Bundle();
-        artists.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, "Artistas");
+        artists.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, Tr.s("Artistas", "Artists"));
         int n = 0;
         for (Map.Entry<String, List<Track>> e : Library.group(ctx, Library.ARTIST).entrySet()) {
             if (!matches(Library.norm(e.getKey()), words)) continue;
@@ -345,7 +345,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
             if (++n >= 10) break;
         }
         Bundle songs = new Bundle();
-        songs.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, "Pistas");
+        songs.putString(MediaConstants.EXTRAS_KEY_CONTENT_STYLE_GROUP_TITLE, Tr.s("Pistas", "Tracks"));
         for (Track t : search(query)) out.add(song("search:" + query, t, songs));
         return out;
     }
@@ -458,7 +458,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         return new MediaSession.MediaItemsWithStartPosition(out, Math.min(start, Math.max(0, out.size() - 1)), 0);
     }
 
-    /** "Pon X en Duramp": artista o género exacto → todo; si no, canciones que coincidan; vacío → aleatorio. */
+    /** "Pon X en DurAmp": artista o género exacto → todo; si no, canciones que coincidan; vacío → aleatorio. */
     private List<Track> voiceSearch(String query) {
         String q = Library.norm(query).trim();
         if (q.isEmpty()) {

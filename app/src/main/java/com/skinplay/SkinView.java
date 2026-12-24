@@ -98,7 +98,7 @@ public class SkinView extends View {
     private long lastBalTap;
 
     private String seekText(long dur) {
-        return "Ir a: " + Track.time((long) (posFrac * dur)) + "/" + Track.time(dur) + " (" + pct(posFrac) + ")";
+        return Tr.s("Ir a: ", "Seek to: ") + Track.time((long) (posFrac * dur)) + "/" + Track.time(dur) + " (" + pct(posFrac) + ")";
     }
     private final Runnable longEq = () -> {
         if (!"eq".equals(pressed) || host == null) return;
@@ -407,8 +407,8 @@ public class SkinView extends View {
     }
 
     private static String balanceText(float b) {
-        return Math.abs(b) < 0.005f ? "Balance: centro"
-                : "Balance: " + pct(Math.abs(b)) + (b < 0 ? " izquierda" : " derecha");
+        return Math.abs(b) < 0.005f ? Tr.s("Balance: centro", "Balance: center")
+                : "Balance: " + pct(Math.abs(b)) + (b < 0 ? Tr.s(" izquierda", " left") : Tr.s(" derecha", " right"));
     }
 
     private void drawMarquee(Canvas c, int mode, long dur) {
@@ -420,7 +420,7 @@ public class SkinView extends View {
             return;
         }
         status = null;
-        String text = "Duramp";
+        String text = "DurAmp";
         if (player != null && player.getMediaItemCount() > 0) {
             MediaMetadata md = player.getMediaMetadata();
             String title = md.title == null ? "" : md.title.toString();
@@ -768,7 +768,7 @@ public class SkinView extends View {
                     dragVol = true;
                     volFrac = volAt(x);
                     setSystemVolume(volFrac);
-                    showStatus("Volumen: " + pct(volFrac));
+                    showStatus(Tr.s("Volumen: ", "Volume: ") + pct(volFrac));
                 } else if (pressed.equals("bal")) {
                     long now = SystemClock.uptimeMillis();
                     if (now - lastBalTap < android.view.ViewConfiguration.getDoubleTapTimeout()) {
@@ -801,7 +801,7 @@ public class SkinView extends View {
                 if (dragVol) {
                     volFrac = volAt(x);
                     setSystemVolume(volFrac);
-                    showStatus("Volumen: " + pct(volFrac));
+                    showStatus(Tr.s("Volumen: ", "Volume: ") + pct(volFrac));
                 }
                 if (dragBal) {
                     setBalance(balAt(x));

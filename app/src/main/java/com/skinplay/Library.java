@@ -260,14 +260,14 @@ public final class Library {
                     int dot = file.lastIndexOf('.');
                     title = dot > 0 ? file.substring(0, dot) : file;
                 }
-                String artist = clean(cur.getString(2), "Artista desconocido");
-                String album = clean(cur.getString(3), "Álbum desconocido");
+                String artist = clean(cur.getString(2), Tr.s("Artista desconocido", "Unknown artist"));
+                String album = clean(cur.getString(3), Tr.s("Álbum desconocido", "Unknown album"));
                 String parent = path.substring(0, path.lastIndexOf('/'));
                 String folder = parent.length() > root.length() ? parent.substring(rootSlash.length()) : "";
                 String genre = genreColumn ? clean(cur.getString(9), null) : null;
                 out.add(new Track(id, ContentUris.withAppendedId(base, id).toString(), title, artist, album,
                         cur.getLong(4), cur.getLong(5), cur.getLong(6), cur.getInt(8), path, folder,
-                        genre == null ? "Sin género" : genre));
+                        genre == null ? Tr.s("Sin género", "No genre") : genre));
             }
         }
         if (!genreColumn) fillGenresLegacy(c, out);
@@ -357,7 +357,7 @@ public final class Library {
     public static String folderLabel(Context c, String folder) {
         if (!folder.isEmpty()) return folder;
         String r = root(c);
-        return r == null ? "Música" : new File(r).getName();
+        return r == null ? Tr.s("Música", "Music") : new File(r).getName();
     }
 
     public static List<Track> recentlyAdded(int max) {

@@ -211,7 +211,7 @@ public class LyricsView extends View {
     }
 
     private void drawGenFrame(Canvas c) {
-        String t = "CARATULA Y LETRA";
+        String t = Tr.s("CARATULA Y LETRA", "COVER AND LYRICS");
         int tw = genTextWidth(t);
         int centerW = tw + 6;                                  // relleno bajo el título: 3 px a cada lado, como la lista
         float cx = Math.round((W - centerW) / 2f);
@@ -524,7 +524,7 @@ public class LyricsView extends View {
         blit(c, 0, 0, 25, TOP, 0, 0);
         blit(c, 153, 0, 25, TOP, W - 25, 0);
         if ("close".equals(pressed)) blit(c, 52, 42, 9, 9, W - 11, 3);
-        drawTitle(c, "CARÁTULA Y LETRA");
+        drawTitle(c, Tr.s("CARÁTULA Y LETRA", "COVER & LYRICS"));
         // Lados
         tileV(c, 0, 42, LEFT, 29, 0, TOP, H - BOTTOM);
         tileV(c, 31, 42, RIGHT, 29, W - RIGHT, TOP, H - BOTTOM);
@@ -576,7 +576,7 @@ public class LyricsView extends View {
         tp.setTypeface(Typeface.DEFAULT_BOLD);
         tp.setTextSize(7f);
         tp.setColor(0xFFE6ECF8);
-        String t = "C A R Á T U L A   Y   L E T R A";
+        String t = Tr.s("C A R Á T U L A   Y   L E T R A", "C O V E R   &   L Y R I C S");
         c.drawText(t, (W - tp.measureText(t)) / 2f, 9.6f, tp);
         fp.setColor("close".equals(pressed) ? 0xFF1B2030 : 0xFF343B52);
         c.drawRoundRect(W - 11, 3, W - 2, 12, 1.5f, 1.5f, fp);
@@ -692,7 +692,7 @@ public class LyricsView extends View {
         }
         if (loadedId == null) return;
         tp.setColor((0x90 << 24) | (cNormal & 0xFFFFFF));
-        c.drawText(loading ? "Buscando letra…" : "Sin letra en el archivo", LX + 2, y + 9, tp);
+        c.drawText(loading ? Tr.s("Buscando letra…", "Looking for lyrics…") : Tr.s("Sin letra en el archivo", "No lyrics in this file"), LX + 2, y + 9, tp);
     }
 
     private static List<String> limit(List<String> l, int n) {

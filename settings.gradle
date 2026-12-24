@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Duramp"
+rootProject.name = "DurAmp"
 include ':app'

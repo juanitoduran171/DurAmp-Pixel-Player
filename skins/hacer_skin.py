@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dibuja desde cero las skins "Duramp" y "Duramp AMOLED" (.wsz) con el logo y sus colores.
+"""Dibuja desde cero las skins "DurAmp" y "DurAmp AMOLED" (.wsz) con el logo y sus colores.
 Uso: python3 hacer_skin.py [carpeta para revisar las hojas]   (necesita Pillow)"""
 import io, os, random, sys, zipfile
 from PIL import Image, ImageDraw
@@ -8,13 +8,13 @@ from PIL import Image, ImageDraw
 DARK, LIME, OLIVE, GRAY = (32, 44, 48), (229, 234, 49), (214, 214, 29), (154, 155, 151)
 # Cada tema: fondos, bordes y tonos derivados. INK = texto sobre lima; BAR = barra de título
 TEMAS = {
-    'Duramp': dict(
+    'DurAmp': dict(
         BODY=(50, 66, 72), BODY_HI=(74, 94, 101), BODY_LO=(24, 33, 36), BAR=DARK, GRID=DARK, INK=DARK,
         SCREEN=(17, 24, 27), BTN=(38, 52, 57), BTN_HI=(88, 108, 114), DIM=(98, 106, 42), TXT=(201, 204, 196),
         NBG=(24, 33, 36), SEL=(75, 83, 32)),
 }
 # Los mismos marcos, con negro puro detrás del listado y de la letra (en pantallas AMOLED esos píxeles se apagan)
-TEMAS['Duramp AMOLED'] = dict(TEMAS['Duramp'], NBG=(0, 0, 0))
+TEMAS['DurAmp AMOLED'] = dict(TEMAS['DurAmp'], NBG=(0, 0, 0))
 KEY = (255, 0, 255)  # huecos sin uso
 
 FONT = {k: v.split() for k, v in {
@@ -176,7 +176,7 @@ def hacer(nombre):
     win_buttons(t, 0, 18, 'shade', False)
     win_buttons(t, 9, 18, 'shade', True)
     for y, a in ((0, True), (15, False), (29, True), (42, False), (57, True), (72, False)):
-        titlebar(t, 27, y, 275, 'Duramp', a)
+        titlebar(t, 27, y, 275, 'DurAmp', a)
     for x, y in ((304, 0), (312, 0)) + tuple((304 + 8 * i, 44) for i in range(5)):
         box(t, x, y, 8, 43, SCREEN)
         d = ImageDraw.Draw(t)
@@ -284,8 +284,8 @@ def hacer(nombre):
                             (128, 'on', 0, 1), (154, 'auto', 0, 1), (187, 'on', 1, 1), (213, 'auto', 1, 1)):
         w = 26 if tx == 'on' else 32
         ctext(e, tx, x, 123, w, button(e, x, 119, w, 12, down, on))
-    titlebar(e, 0, 134, 275, 'Ecualizador', True, ('close',))
-    titlebar(e, 0, 149, 275, 'Ecualizador', False, ('close',))
+    titlebar(e, 0, 134, 275, 'Equalizer', True, ('close',))
+    titlebar(e, 0, 149, 275, 'Equalizer', False, ('close',))
     thumb(e, 0, 164, 11, 11, False)
     thumb(e, 0, 176, 11, 11, True)
     for y, down in ((164, 0), (176, 1)): ctext(e, 'presets', 224, y + 4, 44, button(e, 224, y, 44, 12, down))
@@ -323,8 +323,8 @@ def hacer(nombre):
     for y, a in ((0, True), (21, False)):
         top_piece(pl, 0, y, 25, a, (20, 25))
         win_buttons(pl, 6, y + 3, 'logo', False)
-        top_piece(pl, 26, y, 100, a, tx='Lista')
-        tw = text_w('Lista')
+        top_piece(pl, 26, y, 100, a, tx='Playlist')
+        tw = text_w('Playlist')
         tx0 = (100 - tw) // 2
         chevrons(pl, 26, 26 + tx0 - 6, y + 4, DIM, 26)
         chevrons(pl, 26 + tx0 + tw + 6, 126, y + 4, DIM, 26)

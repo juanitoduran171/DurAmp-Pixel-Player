@@ -67,9 +67,11 @@ import java.util.Random;
 public class MainActivity extends Activity implements SkinView.Host, PlaylistFrame.Host, EqView.Host, LyricsView.Host {
     private static final int REQ_FOLDER = 1, REQ_SKIN = 2, REQ_PERM = 3;
 
+    /** Clave, español, inglés. */
     private static final String[][] TABS = {
-            {"artistas", "Artistas"}, {"generos", "Géneros"}, {"pistas", "Pistas"}, {"recientes", "Recientes"},
-            {"favoritos", "Favoritos"}, {"anadidos", "Añadidos"}, {"carpetas", "Carpetas"}, {"lista", "Lista"}};
+            {"artistas", "Artistas", "Artists"}, {"generos", "Géneros", "Genres"}, {"pistas", "Pistas", "Tracks"},
+            {"recientes", "Recientes", "Recent"}, {"favoritos", "Favoritos", "Favorites"}, {"anadidos", "Añadidos", "Added"},
+            {"carpetas", "Carpetas", "Folders"}, {"lista", "Lista", "Playlist"}};
 
     private Skin skin;
     private LinearLayout root, tabBar;
@@ -223,13 +225,13 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         ImageView lupa = new ImageView(this);
         lupa.setImageResource(R.drawable.ic_search);
         lupa.setTag("buscar");
-        lupa.setContentDescription("Buscar");
+        lupa.setContentDescription(Tr.s("Buscar", "Search"));
         lupa.setScaleType(ImageView.ScaleType.CENTER);
         lupa.setPadding(dp(16), 0, dp(6), 0);
         lupa.setOnClickListener(v -> selectTab("buscar"));
         for (String[] t : TABS) {
             TextView tv = new TextView(this);
-            tv.setText(t[1]);
+            tv.setText(Tr.s(t[1], t[2]));
             tv.setTag(t[0]);
             tv.setTextSize(15);
             tv.setPadding(dp(14), dp(11), dp(14), dp(11));
@@ -250,7 +252,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         heart = new ImageView(this);
         heart.setImageResource(R.drawable.ic_heart_outline);
         heart.setTag("heart");
-        heart.setContentDescription("Favorito");
+        heart.setContentDescription(Tr.s("Favorito", "Favorite"));
         heart.setScaleType(ImageView.ScaleType.CENTER);
         heart.setPadding(dp(6), 0, dp(12), 0); // pegado a la lupa
         heart.setOnClickListener(v -> onHeart());
@@ -276,7 +278,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         content.setOrientation(LinearLayout.VERTICAL);
 
         searchBox = new EditText(this);
-        searchBox.setHint("Buscar artistas, álbumes o pistas");
+        searchBox.setHint(Tr.s("Buscar artistas, álbumes o pistas", "Search artists, albums or tracks"));
         searchBox.setSingleLine(true);
         searchBox.setTextSize(16);
         searchBox.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -500,18 +502,18 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         String tabName = tabName(tab);
 
         if (!hasAudioPermission()) {
-            head = "Sin permiso";
-            rows.add(action("perm", "Permitir acceso a la música", null));
+            head = Tr.s("Sin permiso", "No permission");
+            rows.add(action("perm", Tr.s("Permitir acceso a la música", "Allow access to your music"), null));
         } else if (Library.root(this) == null) {
-            head = "Biblioteca vacía";
-            rows.add(action("pick", "Elegir la carpeta de música", null));
+            head = Tr.s("Biblioteca vacía", "Empty library");
+            rows.add(action("pick", Tr.s("Elegir la carpeta de música", "Choose your music folder"), null));
         } else if (!Library.isLoaded()) {
-            head = "Cargando biblioteca…";
+            head = Tr.s("Cargando biblioteca…", "Loading library…");
         } else if (tab.equals("buscar")) {
             head = buildSearch(rows);
         } else if (tab.equals("lista")) {
             int n = ctl == null ? 0 : ctl.getMediaItemCount();
-            head = "Lista de reproducción · " + n + (n == 1 ? " pista" : " pistas");
+            head = Tr.s("Lista de reproducción · ", "Playlist · ") + count(n);
             for (int i = 0; i < n; i++) {
                 MediaItem mi = ctl.getMediaItemAt(i);
                 Track t = Library.get(mi.mediaId);
@@ -530,15 +532,15 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 r.queueIndex = i;
                 rows.add(r);
             }
-            if (n == 0) rows.add(action("none", "La lista está vacía: toca una canción para empezar", null));
+            if (n == 0) rows.add(action("none", Tr.s("La lista está vacía: toca una canción para empezar", "The playlist is empty: tap a song to start"), null));
         } else if (tab.equals("artistas") || tab.equals("generos") || tab.equals("carpetas")) {
             int kind = tab.equals("artistas") ? Library.ARTIST : tab.equals("generos") ? Library.GENRE : Library.FOLDER;
             Map<String, List<Track>> groups = Library.group(this, kind);
             if (group != null && groups.containsKey(group)) {
                 List<Track> ts = groups.get(group);
                 head = "‹  " + group + " · " + count(ts.size());
-                rows.add(action("playall", "▶  Reproducir todo", ts));
-                rows.add(action("shuffle", "⤨  Aleatorio", ts));
+                rows.add(action("playall", Tr.s("▶  Reproducir todo", "▶  Play all"), ts));
+                rows.add(action("shuffle", Tr.s("⤨  Aleatorio", "⤨  Shuffle"), ts));
                 for (Track t : ts) {
                     Row r = trackRow(t);
                     if (kind == Library.ARTIST) r.detail = t.album;
@@ -566,12 +568,12 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                     : Library.recentlyAdded(300);
             head = tabName + " · " + count(ts.size());
             if (!ts.isEmpty()) {
-                rows.add(action("playall", "▶  Reproducir todo", ts));
-                rows.add(action("shuffle", "⤨  Aleatorio", ts));
+                rows.add(action("playall", Tr.s("▶  Reproducir todo", "▶  Play all"), ts));
+                rows.add(action("shuffle", Tr.s("⤨  Aleatorio", "⤨  Shuffle"), ts));
             } else if (tab.equals("recientes")) {
-                rows.add(action("none", "Aún no has escuchado nada", null));
+                rows.add(action("none", Tr.s("Aún no has escuchado nada", "You haven't played anything yet"), null));
             } else if (tab.equals("favoritos")) {
-                rows.add(action("none", "Toca el corazón mientras suena una canción para agregarla", null));
+                rows.add(action("none", Tr.s("Toca el corazón mientras suena una canción para agregarla", "Tap the heart while a song is playing to add it"), null));
             }
             for (Track t : ts) {
                 rows.add(trackRow(t));
@@ -580,8 +582,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         }
         if (Library.isLoaded() && Library.root(this) != null && Library.all().isEmpty() && !tab.equals("lista")) {
             rows.clear();
-            rows.add(action("none", "No hay música en " + Library.root(this), null));
-            rows.add(action("pick", "Elegir otra carpeta", null));
+            rows.add(action("none", Tr.s("No hay música en ", "No music in ") + Library.root(this), null));
+            rows.add(action("pick", Tr.s("Elegir otra carpeta", "Choose another folder"), null));
         }
         header.setText(head);
         adapter.rows = rows;
@@ -684,32 +686,32 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (gen != searchGen) return null;
 
         if (!r.artistNames.isEmpty()) {
-            r.rows.add(section("ARTISTAS · " + r.artistCount));
+            r.rows.add(section(Tr.s("ARTISTAS · ", "ARTISTS · ") + r.artistCount));
             for (String n : r.artistNames) {
                 List<Track> l = r.artists.get(n);
                 r.rows.add(groupRow(n, count(l.size()), l));
             }
         }
         if (!r.albums.isEmpty()) {
-            r.rows.add(section("ÁLBUMES · " + r.albumCount));
+            r.rows.add(section(Tr.s("ÁLBUMES · ", "ALBUMS · ") + r.albumCount));
             for (List<Track> l : r.albums)
                 r.rows.add(groupRow(l.get(0).album, l.get(0).artist + " · " + count(l.size()), l));
         }
         if (!r.tracks.isEmpty()) {
-            r.rows.add(section("PISTAS · " + r.tracks.size() + (r.tracks.size() >= MAX_TRACKS ? "+" : "")));
+            r.rows.add(section(Tr.s("PISTAS · ", "TRACKS · ") + r.tracks.size() + (r.tracks.size() >= MAX_TRACKS ? "+" : "")));
             for (Track t : r.tracks) r.rows.add(trackRow(t));
         }
-        if (r.rows.isEmpty()) r.rows.add(section("Sin resultados para \"" + query.trim() + "\""));
+        if (r.rows.isEmpty()) r.rows.add(section(Tr.s("Sin resultados para \"", "No results for \"") + query.trim() + "\""));
         int total = r.artistCount + r.albumCount + r.tracks.size();
-        r.head = "Buscar · " + total + (total == 1 ? " resultado" : " resultados");
+        r.head = Tr.s("Buscar · ", "Search · ") + total + (total == 1 ? Tr.s(" resultado", " result") : Tr.s(" resultados", " results"));
         return gen == searchGen ? r : null;
     }
 
     /** Llena la lista con artistas, álbumes y pistas que coinciden; devuelve el encabezado. */
     private String buildSearch(List<Row> rows) {
         if (group != null && groupTracks != null) {
-            rows.add(action("playall", "▶  Reproducir todo", groupTracks));
-            rows.add(action("shuffle", "⤨  Aleatorio", groupTracks));
+            rows.add(action("playall", Tr.s("▶  Reproducir todo", "▶  Play all"), groupTracks));
+            rows.add(action("shuffle", Tr.s("⤨  Aleatorio", "⤨  Shuffle"), groupTracks));
             for (Track t : groupTracks) {
                 rows.add(trackRow(t));
                 viewTracks.add(t);
@@ -718,18 +720,18 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         }
         String q = query.trim();
         if (Library.norm(q).isEmpty()) {
-            rows.add(section("Escribe el nombre de un artista, álbum o canción"));
-            return "Buscar";
+            rows.add(section(Tr.s("Escribe el nombre de un artista, álbum o canción", "Type an artist, album or song name")));
+            return Tr.s("Buscar", "Search");
         }
         SearchResult r = searchResult;
         if (r == null || !r.query.equals(query)) {
             startSearch(query, false);
-            if (r == null) return "Buscando…"; // mientras tanto se queda vacía la primera vez
+            if (r == null) return Tr.s("Buscando…", "Searching…"); // mientras tanto se queda vacía la primera vez
         }
         rows.addAll(r.rows);
         viewTracks.addAll(r.tracks);
         String head = r.head;
-        return r.query.equals(query) ? head : "Buscando…";
+        return r.query.equals(query) ? head : Tr.s("Buscando…", "Searching…");
     }
 
     private Row section(String title) {
@@ -750,11 +752,11 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     }
 
     private static String count(int n) {
-        return n + (n == 1 ? " pista" : " pistas");
+        return Tr.tracks(n);
     }
 
     private static String tabName(String key) {
-        for (String[] t : TABS) if (t[0].equals(key)) return t[1];
+        for (String[] t : TABS) if (t[0].equals(key)) return Tr.s(t[1], t[2]);
         return key;
     }
 
@@ -917,7 +919,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private boolean onRowLongClick(AdapterView<?> p, View v, int pos, long id) {
         Row r = adapter.rows.get(pos);
         if (r.kind == GROUP) {
-            dialog(r.title, new String[]{"Reproducir", "Aleatorio", "Añadir a la lista"}, w -> {
+            dialog(r.title, new String[]{Tr.s("Reproducir", "Play"), Tr.s("Aleatorio", "Shuffle"), Tr.s("Añadir a la lista", "Add to playlist")}, w -> {
                 if (w == 0) play(r.tracks, 0, false);
                 else if (w == 1) play(r.tracks, new Random().nextInt(r.tracks.size()), true);
                 else enqueue(r.tracks, false);
@@ -925,8 +927,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             return true;
         }
         if (r.kind == TRACK && r.queueIndex >= 0) {
-            String[] items = r.track == null ? new String[]{"Quitar de la lista"}
-                    : new String[]{"Quitar de la lista", "Más de " + r.track.artist};
+            String[] items = r.track == null ? new String[]{Tr.s("Quitar de la lista", "Remove from playlist")}
+                    : new String[]{Tr.s("Quitar de la lista", "Remove from playlist"), Tr.s("Más de ", "More from ") + r.track.artist};
             dialog(r.title, items, w -> {
                 if (w == 1) showArtist(r.track.artist);
                 else if (ctl != null) ctl.removeMediaItem(r.queueIndex);
@@ -936,8 +938,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (r.kind == TRACK && r.track != null) {
             List<Track> one = Collections.singletonList(r.track);
             boolean fav = Library.isFavorite(this, r.track.uri);
-            dialog(r.title, new String[]{"Reproducir a continuación", "Añadir a la lista",
-                            fav ? "Quitar de favoritos" : "Agregar a favoritos", "Más de " + r.track.artist},
+            dialog(r.title, new String[]{Tr.s("Reproducir a continuación", "Play next"), Tr.s("Añadir a la lista", "Add to playlist"),
+                            fav ? Tr.s("Quitar de favoritos", "Remove from favorites") : Tr.s("Agregar a favoritos", "Add to favorites"), Tr.s("Más de ", "More from ") + r.track.artist},
                     w -> {
                         if (w == 3) showArtist(r.track.artist);
                         else if (w == 2) Library.toggleFavorite(this, r.track.uri);
@@ -1016,12 +1018,12 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private void onHeart() {
         String uri = currentUri();
         if (uri == null) {
-            Toast.makeText(this, "No hay ninguna canción sonando", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Tr.s("No hay ninguna canción sonando", "No song is playing"), Toast.LENGTH_SHORT).show();
             return;
         }
         boolean on = Library.toggleFavorite(this, uri);
         heart.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
-        skinView.showStatus(on ? "Agregada a favoritos" : "Quitada de favoritos");
+        skinView.showStatus(on ? Tr.s("Agregada a favoritos", "Added to favorites") : Tr.s("Quitada de favoritos", "Removed from favorites"));
     }
 
     private void updateHeart() {
@@ -1037,15 +1039,15 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     private void onAbPress() {
         PlaybackService s = PlaybackService.instance;
         if (s == null || currentUri() == null) {
-            Toast.makeText(this, "Primero reproduce una canción", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Tr.s("Primero reproduce una canción", "Play a song first"), Toast.LENGTH_SHORT).show();
             return;
         }
         int st = s.abPress();
         abButton.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
-        if (st == -1) skinView.showStatus("A-B: el final debe ir después de A");
-        else if (st == 1) skinView.showStatus("A-B: inicio " + Track.time(s.abStart()));
-        else if (st == 2) skinView.showStatus("A-B: " + Track.time(s.abStart()) + " a " + Track.time(s.abEnd()) + ", repitiendo");
-        else skinView.showStatus("A-B: borrado");
+        if (st == -1) skinView.showStatus(Tr.s("A-B: el final debe ir después de A", "A-B: end must be after A"));
+        else if (st == 1) skinView.showStatus(Tr.s("A-B: inicio ", "A-B: start ") + Track.time(s.abStart()));
+        else if (st == 2) skinView.showStatus("A-B: " + Track.time(s.abStart()) + Tr.s(" a ", " to ") + Track.time(s.abEnd()) + Tr.s(", repitiendo", ", repeating"));
+        else skinView.showStatus(Tr.s("A-B: borrado", "A-B: cleared"));
         updateAb();
     }
 
@@ -1095,7 +1097,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             ctl.prepare();
             ctl.play();
         }
-        Toast.makeText(this, next ? "Sonará a continuación" : "Añadido a la lista", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, next ? Tr.s("Sonará a continuación", "Playing next") : Tr.s("Añadido a la lista", "Added to playlist"), Toast.LENGTH_SHORT).show();
     }
 
     // ------------------------------------------------------------------ SkinView.Host
@@ -1103,15 +1105,15 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     @Override
     public void onMenu() {
         boolean stop = PlaybackService.stopOnClose(this);
-        dialog("Duramp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…",
-                "Detener al cerrar la app: " + (stop ? "sí" : "no"), "Acerca de"}, w -> {
+        dialog("DurAmp", new String[]{Tr.s("Elegir carpeta de música", "Choose music folder"), Tr.s("Actualizar biblioteca", "Update library"), "Skins…",
+                Tr.s("Detener al cerrar la app: ", "Stop when the app is closed: ") + (stop ? Tr.s("sí", "yes") : Tr.s("no", "no")), Tr.s("Acerca de", "About")}, w -> {
             if (w == 0) pickFolder();
             else if (w == 1) updateLibrary();
             else if (w == 2) chooseSkin();
             else if (w == 3) {
                 Library.prefs(this).edit().putBoolean("stopOnClose", !stop).apply();
-                Toast.makeText(this, stop ? "Al cerrar la app la música sigue sonando"
-                        : "Al cerrar la app se detiene la música (salvo en el auto)", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, stop ? Tr.s("Al cerrar la app la música sigue sonando", "Music keeps playing when you close the app")
+                        : Tr.s("Al cerrar la app se detiene la música (salvo en el auto)", "Music stops when you close the app (except in the car)"), Toast.LENGTH_LONG).show();
             } else about();
         });
     }
@@ -1183,8 +1185,10 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     }
 
     // Valores en dB (60 Hz … 16 kHz), aproximados a los del reproductor clásico
-    private static final String[] PRESET_NAMES = {"Plano", "Bajos", "Bajos y agudos", "Agudos", "Clásica", "Club",
-            "Dance", "Fiesta", "Pop", "Reggae", "Rock", "Ska", "Suave", "Techno"};
+    private static String[] presetNames() {
+        return Tr.s("Plano|Bajos|Bajos y agudos|Agudos|Clásica|Club|Dance|Fiesta|Pop|Reggae|Rock|Ska|Suave|Techno",
+                "Flat|Bass|Bass and treble|Treble|Classical|Club|Dance|Party|Pop|Reggae|Rock|Ska|Soft|Techno").split("\\|");
+    }
     private static final float[][] PRESETS = {
             {0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
             {9.6f, 9.6f, 9.6f, 5.6f, 1.6f, -4, -8, -10.4f, -11.2f, -11.2f},
@@ -1203,11 +1207,12 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     @Override
     public void onEqPresets() {
-        String[] items = new String[PRESET_NAMES.length + 1];
-        System.arraycopy(PRESET_NAMES, 0, items, 0, PRESET_NAMES.length);
-        items[PRESET_NAMES.length] = "Ecualizador del sistema…";
+        String[] presets = presetNames();
+        String[] items = new String[presets.length + 1];
+        System.arraycopy(presets, 0, items, 0, presets.length);
+        items[presets.length] = Tr.s("Ecualizador del sistema…", "System equalizer…");
         dialog("Presets", items, w -> {
-            if (w == PRESET_NAMES.length) {
+            if (w == presets.length) {
                 onSystemEqualizer();
                 return;
             }
@@ -1230,15 +1235,15 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             startActivityForResult(i, 99);
         } catch (ActivityNotFoundException | SecurityException e) {
             // No hay, o la ROM no deja abrirlo desde otras apps (p. ej. el Dolby de RisingOS)
-            Toast.makeText(this, "No se pudo abrir el ecualizador del sistema; usa el de la app", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Tr.s("No se pudo abrir el ecualizador del sistema; usa el de la app", "Couldn't open the system equalizer; use the app's own"), Toast.LENGTH_SHORT).show();
         }
     }
 
     @Override
     public void onVisModeChanged(int mode) {
         Library.prefs(this).edit().putInt("vis", mode).apply();
-        Toast.makeText(this, mode == Vis.SPECTRUM ? "Visualizador: espectro"
-                : mode == Vis.SCOPE ? "Visualizador: osciloscopio" : "Visualizador apagado", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, mode == Vis.SPECTRUM ? Tr.s("Visualizador: espectro", "Visualizer: spectrum")
+                : mode == Vis.SCOPE ? Tr.s("Visualizador: osciloscopio", "Visualizer: oscilloscope") : Tr.s("Visualizador apagado", "Visualizer off"), Toast.LENGTH_SHORT).show();
     }
 
     @Override
@@ -1273,16 +1278,16 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private void about() {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Duramp " + versionName())
-                .setMessage("Reproductor de música con skins clásicos (.wsz).\n"
-                        + "Por Juanito Durán · versión " + versionName() + " (" + versionCode() + ")\n\n"
-                        + "Carpeta: " + (Library.root(this) == null ? "(ninguna)" : Library.root(this))
-                        + "\nPistas: " + Library.all().size()
+                .setTitle("DurAmp Pixel Player " + versionName())
+                .setMessage(Tr.s("Reproductor de música con skins clásicos (.wsz).\n", "Pixel-style music player with classic skins (.wsz).\n")
+                        + Tr.s("Por Juanito Durán · versión ", "By Juanito Durán · version ") + versionName() + " (" + versionCode() + ")\n\n"
+                        + Tr.s("Carpeta: ", "Folder: ") + (Library.root(this) == null ? Tr.s("(ninguna)", "(none)") : Library.root(this))
+                        + Tr.s("\nPistas: ", "\nTracks: ") + Library.all().size()
                         + "\nSkin: " + skin.name
-                        + "\n\nToca el tiempo para ver lo que falta y el visor para cambiar el visualizador. EJECT abre este menú y PL la lista."
-                        + "\n\nAnalizador de espectro: port de Seven Phases Spectrum Analyzer 1.09, "
-                        + "Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.")
-                .setPositiveButton("Aceptar", null)
+                        + Tr.s("\n\nToca el tiempo para ver lo que falta y el visor para cambiar el visualizador. EJECT abre este menú y PL la lista.", "\n\nTap the time to see what's left, and the display to change the visualizer. EJECT opens this menu and PL the playlist.")
+                        + Tr.s("\n\nAnalizador de espectro: port de Seven Phases Spectrum Analyzer 1.09, ", "\n\nSpectrum analyzer: port of Seven Phases Spectrum Analyzer 1.09, ")
+                        + Tr.s("Copyright (c) 2008-2015 Max Mikhailov, licencia MIT.", "Copyright (c) 2008-2015 Max Mikhailov, MIT License."))
+                .setPositiveButton(Tr.s("Aceptar", "OK"), null)
                 .show();
     }
 
@@ -1305,7 +1310,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             pickFolder();
             return;
         }
-        dialog("Añadir a la lista", new String[]{"Una carpeta…", "Un artista…", "Un género…", "Toda la biblioteca"}, w -> {
+        dialog(Tr.s("Añadir a la lista", "Add to playlist"), new String[]{Tr.s("Una carpeta…", "A folder…"), Tr.s("Un artista…", "An artist…"), Tr.s("Un género…", "A genre…"), Tr.s("Toda la biblioteca", "Whole library")}, w -> {
             if (w == 3) {
                 enqueue(Library.all(), false);
                 return;
@@ -1313,14 +1318,14 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             int kind = w == 0 ? Library.FOLDER : w == 1 ? Library.ARTIST : Library.GENRE;
             Map<String, List<Track>> groups = Library.group(this, kind);
             String[] names = groups.keySet().toArray(new String[0]);
-            dialog(w == 0 ? "Carpetas" : w == 1 ? "Artistas" : "Géneros", names,
+            dialog(w == 0 ? tabName("carpetas") : w == 1 ? tabName("artistas") : tabName("generos"), names,
                     k -> enqueue(groups.get(names[k]), false));
         });
     }
 
     private void removeMenu() {
         if (ctl == null || ctl.getMediaItemCount() == 0) return;
-        dialog("Quitar", new String[]{"Quitar la canción actual", "Dejar solo la canción actual", "Vaciar la lista"}, w -> {
+        dialog(Tr.s("Quitar", "Remove"), new String[]{Tr.s("Quitar la canción actual", "Remove the current song"), Tr.s("Dejar solo la canción actual", "Keep only the current song"), Tr.s("Vaciar la lista", "Clear the playlist")}, w -> {
             int cur = ctl.getCurrentMediaItemIndex();
             if (w == 0) {
                 ctl.removeMediaItem(cur);
@@ -1346,8 +1351,8 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private void miscMenu() {
         if (ctl == null || ctl.getMediaItemCount() < 2) return;
-        dialog("Ordenar la lista", new String[]{"Por título", "Por artista", "Por carpeta y archivo",
-                "Invertir el orden", "Mezclar"}, w -> {
+        dialog(Tr.s("Ordenar la lista", "Sort the playlist"), new String[]{Tr.s("Por título", "By title"), Tr.s("Por artista", "By artist"), Tr.s("Por carpeta y archivo", "By folder and file"),
+                Tr.s("Invertir el orden", "Reverse the order"), Tr.s("Mezclar", "Randomize")}, w -> {
             Comparator<MediaItem> cmp = null;
             if (w == 0) cmp = (a, b) -> Library.COLLATOR.compare(titleOf(a), titleOf(b));
             else if (w == 1) cmp = (a, b) -> {
@@ -1413,7 +1418,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         try {
             startActivityForResult(i, REQ_FOLDER);
         } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "No se pudo abrir el selector de carpetas", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Tr.s("No se pudo abrir el selector de carpetas", "Couldn't open the folder picker"), Toast.LENGTH_LONG).show();
         }
     }
 
@@ -1437,7 +1442,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             reloadLibrary(true);
             return;
         }
-        Toast.makeText(this, "Buscando cambios…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Tr.s("Buscando cambios…", "Looking for changes…"), Toast.LENGTH_SHORT).show();
         Library.rescan(this, root, () -> {
             if (!isDestroyed()) reloadLibrary(true);
         });
@@ -1452,7 +1457,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         Library.reload(this, () -> {
             libChanged.run();
             if (announce && Library.root(this) != null)
-                Toast.makeText(this, Library.all().size() + " pistas en la biblioteca", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Library.all().size() + Tr.s(" pistas en la biblioteca", " tracks in the library"), Toast.LENGTH_SHORT).show();
         });
         refresh();
     }
@@ -1476,6 +1481,17 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         try {
             String[] names = getAssets().list("skins");
             if (names == null) return;
+            // las que traía una versión anterior con otro nombre se cambian por la actual
+            for (String old : new ArrayList<>(ours)) {
+                if (java.util.Arrays.asList(names).contains(old)) continue;
+                new File(skinDir(), old).delete();
+                ours.remove(old);
+                if (old.equals(p.getString("skin", null))) {
+                    String now = DEFAULT_SKIN;
+                    for (String n : names) if (n.equalsIgnoreCase(old)) now = n;
+                    p.edit().putString("skin", now).apply();
+                }
+            }
             for (String n : names) {
                 File out = new File(skinDir(), n);
                 // si la persona ya tenía una suya con ese nombre, se respeta
@@ -1501,7 +1517,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     }
 
     /** La skin con la que arranca una instalación nueva. */
-    private static final String DEFAULT_SKIN = "Duramp.wsz";
+    private static final String DEFAULT_SKIN = "DurAmp.wsz";
 
     /** Archivo de la skin elegida; "" = estilo sencillo, sin skin. */
     private String savedSkinFile() {
@@ -1526,14 +1542,14 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (files != null) for (File f : files) names.add(f.getName());
         Collections.sort(names, Library.COLLATOR);
         List<String> items = new ArrayList<>();
-        items.add("Importar skin (.wsz)…");
-        items.add(skin.builtIn ? "● Estilo sencillo" : "Estilo sencillo");
+        items.add(Tr.s("Importar skin (.wsz)…", "Import skin (.wsz)…"));
+        items.add(skin.builtIn ? Tr.s("● Estilo sencillo", "● Plain style") : Tr.s("Estilo sencillo", "Plain style"));
         String current = savedSkinFile();
         for (String n : names) {
             String shown = n.replaceAll("(?i)\\.(wsz|zip)$", "");
             items.add(n.equals(current) && !skin.builtIn ? "● " + shown : shown);
         }
-        if (!skin.builtIn && !bundledSkins.contains(current)) items.add("Borrar el skin actual");
+        if (!skin.builtIn && !bundledSkins.contains(current)) items.add(Tr.s("Borrar el skin actual", "Delete the current skin"));
         dialog("Skins", items.toArray(new String[0]), w -> {
             if (w == 0) {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1547,7 +1563,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
                 try {
                     setSkin(Skin.load(new File(skinDir(), n)), n);
                 } catch (Exception e) {
-                    Toast.makeText(this, "No se pudo cargar el skin", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, Tr.s("No se pudo cargar el skin", "Couldn't load the skin"), Toast.LENGTH_LONG).show();
                 }
             } else {
                 //noinspection ResultOfMethodCallIgnored
@@ -1607,13 +1623,13 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (err != 0) {
-                    Toast.makeText(this, err == 1 ? "No se pudo leer el archivo"
-                            : "No es un skin válido (.wsz)", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, err == 1 ? Tr.s("No se pudo leer el archivo", "Couldn't read the file")
+                            : Tr.s("No es un skin válido (.wsz)", "Not a valid skin (.wsz)"), Toast.LENGTH_LONG).show();
                 } else if (ask) {
                     askUseSkin(sk, file);
                 } else {
                     setSkin(sk, file);
-                    Toast.makeText(this, "Skin \"" + sk.name + "\" aplicado", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Skin \"" + sk.name + Tr.s("\" aplicado", "\" applied"), Toast.LENGTH_SHORT).show();
                 }
             });
         }).start();
@@ -1650,9 +1666,9 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         if (skinQuestion != null) skinQuestion.dismiss(); // abrió otro sin contestar: queda el último
         skinQuestion = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Skin \"" + s.name + "\"")
-                .setMessage("Se guardó en tus skins. ¿Quieres usarlo ahora?")
-                .setPositiveButton("Usar", (d, w) -> setSkin(s, file))
-                .setNegativeButton("Ahora no", null)
+                .setMessage(Tr.s("Se guardó en tus skins. ¿Quieres usarlo ahora?", "Saved to your skins. Use it now?"))
+                .setPositiveButton(Tr.s("Usar", "Use"), (d, w) -> setSkin(s, file))
+                .setNegativeButton(Tr.s("Ahora no", "Not now"), null)
                 .show();
     }
 

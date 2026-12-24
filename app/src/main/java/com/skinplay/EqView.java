@@ -158,7 +158,7 @@ public class EqView extends View {
         tp.setTextSize(7f);
         tp.setFakeBoldText(true);
         tp.setColor(0xFFE6ECF8);
-        String t = "E C U A L I Z A D O R";
+        String t = Tr.s("E C U A L I Z A D O R", "E Q U A L I Z E R");
         c.drawText(t, (W - tp.measureText(t)) / 2f, 9.6f, tp);
         tp.setFakeBoldText(false);
         ownButton(c, 264, 3, 9, 9, "×", false);

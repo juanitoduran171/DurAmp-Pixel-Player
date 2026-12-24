@@ -186,14 +186,14 @@ public class PlaybackService extends MediaLibraryService {
         androidx.media3.session.CommandButton b = new androidx.media3.session.CommandButton.Builder(
                 on ? androidx.media3.session.CommandButton.ICON_HEART_FILLED
                         : androidx.media3.session.CommandButton.ICON_HEART_UNFILLED)
-                .setDisplayName(on ? "Quitar de favoritos" : "Agregar a favoritos")
+                .setDisplayName(on ? Tr.s("Quitar de favoritos", "Remove from favorites") : Tr.s("Agregar a favoritos", "Add to favorites"))
                 .setSessionCommand(FAV)
                 .build();
         boolean sh = player.getShuffleModeEnabled();
         androidx.media3.session.CommandButton mix = new androidx.media3.session.CommandButton.Builder(
                 sh ? androidx.media3.session.CommandButton.ICON_SHUFFLE_ON
                         : androidx.media3.session.CommandButton.ICON_SHUFFLE_OFF)
-                .setDisplayName(sh ? "Desactivar aleatorio" : "Activar aleatorio")
+                .setDisplayName(sh ? Tr.s("Desactivar aleatorio", "Turn shuffle off") : Tr.s("Activar aleatorio", "Turn shuffle on"))
                 .setSessionCommand(SHUFFLE)
                 .build();
         session.setMediaButtonPreferences(com.google.common.collect.ImmutableList.of(b, mix));

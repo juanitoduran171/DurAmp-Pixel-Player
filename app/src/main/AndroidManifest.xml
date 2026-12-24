@@ -14,7 +14,8 @@
     </queries>
 
     <application
-        android:label="Duramp"
+        android:label="DurAmp"
+        android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="true"

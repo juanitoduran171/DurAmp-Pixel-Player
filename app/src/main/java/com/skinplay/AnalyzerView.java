@@ -660,18 +660,18 @@ public class AnalyzerView extends View {
         col.addView(presets);
         LinearLayout pb = new LinearLayout(ctx);
         Button saveB = new Button(ctx);
-        saveB.setText("Guardar preset…");
+        saveB.setText(Tr.s("Guardar preset…", "Save preset…"));
         saveB.setOnClickListener(b -> savePresetDialog());
         Button delB = new Button(ctx);
-        delB.setText("Borrar");
+        delB.setText(Tr.s("Borrar", "Delete"));
         delB.setOnClickListener(b -> {
             int pos = presets.getSelectedItemPosition();
             if (pos < 0 || !mine.get(pos)) {
-                Toast.makeText(ctx, "Elige primero un preset tuyo", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, Tr.s("Elige primero un preset tuyo", "Pick one of your own presets first"), Toast.LENGTH_SHORT).show();
                 return;
             }
             deleteUserPreset(names.get(pos));
-            Toast.makeText(ctx, "Borrado: " + names.get(pos), Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, Tr.s("Borrado: ", "Deleted: ") + names.get(pos), Toast.LENGTH_SHORT).show();
         });
         pb.addView(saveB);
         pb.addView(delB);
@@ -694,7 +694,7 @@ public class AnalyzerView extends View {
         col.addView(header(ctx, "Colors (AARRGGBB)"));
         for (int i = COLORS_INDEX; i < COUNT; i++) col.addView(colorRow(ctx, i));
         Button defColors = new Button(ctx);
-        defColors.setText("Colores por defecto");
+        defColors.setText(Tr.s("Colores por defecto", "Default colors"));
         defColors.setOnClickListener(b -> {
             for (int i = COLORS_INDEX; i < COUNT; i++) set(i, DESC[i][3]);
             refreshAll();
@@ -702,8 +702,8 @@ public class AnalyzerView extends View {
         col.addView(defColors);
 
         TextView about = new TextView(ctx);
-        about.setText("Seven Phases Spectrum Analyzer 1.09 · Copyright (c) 2008-2015 Max Mikhailov · Licencia MIT\n"
-                + "Doble toque: reiniciar picos y promedios. Arrastrar: frecuencia y nivel.");
+        about.setText(Tr.s("Seven Phases Spectrum Analyzer 1.09 · Copyright (c) 2008-2015 Max Mikhailov · Licencia MIT\n", "Seven Phases Spectrum Analyzer 1.09 · Copyright (c) 2008-2015 Max Mikhailov · MIT License\n")
+                + Tr.s("Doble toque: reiniciar picos y promedios. Arrastrar: frecuencia y nivel.", "Double tap: reset peaks and averages. Drag: frequency and level."));
         about.setTextSize(11);
         about.setAlpha(.7f);
         about.setPadding(0, pad, 0, 0);
@@ -714,12 +714,12 @@ public class AnalyzerView extends View {
         new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Spectrum Analyzer")
                 .setView(sv)
-                .setPositiveButton("Cerrar", null)
-                .setNeutralButton(frozen ? "Descongelar" : "Congelar", (d, w) -> {
+                .setPositiveButton(Tr.s("Cerrar", "Close"), null)
+                .setNeutralButton(frozen ? Tr.s("Descongelar", "Unfreeze") : Tr.s("Congelar", "Freeze"), (d, w) -> {
                     frozen = !frozen;
                     invalidate();
                 })
-                .setNegativeButton("Reiniciar", (d, w) -> resetReq = true)
+                .setNegativeButton(Tr.s("Reiniciar", "Reset"), (d, w) -> resetReq = true)
                 .show();
     }
 
@@ -894,11 +894,11 @@ public class AnalyzerView extends View {
         Context ctx = getContext();
         EditText name = new EditText(ctx);
         name.setSingleLine();
-        name.setHint("Nombre");
+        name.setHint(Tr.s("Nombre", "Name"));
         new AlertDialog.Builder(ctx, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Guardar preset")
+                .setTitle(Tr.s("Guardar preset", "Save preset"))
                 .setView(name)
-                .setPositiveButton("Guardar", (d, w) -> {
+                .setPositiveButton(Tr.s("Guardar", "Save"), (d, w) -> {
                     String n = name.getText().toString().replace("|", " ").replace("\n", " ").trim();
                     if (n.isEmpty()) return;
                     StringBuilder csv = new StringBuilder();
@@ -907,9 +907,9 @@ public class AnalyzerView extends View {
                     list.removeIf(p -> p[0].equals(n));
                     list.add(new String[]{n, csv.toString()});
                     writeUserPresets(list);
-                    Toast.makeText(ctx, "Guardado: " + n + " (reabre las opciones para verlo)", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, Tr.s("Guardado: ", "Saved: ") + n + Tr.s(" (reabre las opciones para verlo)", " (reopen the options to see it)"), Toast.LENGTH_SHORT).show();
                 })
-                .setNegativeButton("Cancelar", null)
+                .setNegativeButton(Tr.s("Cancelar", "Cancel"), null)
                 .show();
     }
 

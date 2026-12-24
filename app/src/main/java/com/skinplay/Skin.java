@@ -21,7 +21,7 @@ import java.util.zip.ZipFile;
  */
 public final class Skin {
     private final Map<String, Bitmap> sheets = new HashMap<>();
-    public String name = "Predeterminada";
+    public String name = Tr.s("Predeterminada", "Plain");
     public boolean builtIn = true;
 
     // Colores de la lista (pledit.txt). Por defecto: estilo propio de la app.
