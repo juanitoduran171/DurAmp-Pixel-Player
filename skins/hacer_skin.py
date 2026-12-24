@@ -75,6 +75,7 @@ def icon(im, rows, x, y, col):
 
 
 # El logo: triángulos en las coordenadas del original (27..234 x 25..283)
+# Logo © Juanito Durán, todos los derechos reservados: no está cubierto por la licencia MIT (ver README)
 LOGO = [(LIME, 27, 25, 96, 68, 27, 111), (DARK, 96, 68, 96, 154, 27, 111), (LIME, 96, 68, 165, 111, 96, 154),
         (LIME, 27, 111, 96, 154, 27, 197), (OLIVE, 27, 197, 96, 154, 96, 240), (OLIVE, 96, 154, 165, 197, 96, 240),
         (DARK, 165, 111, 165, 197, 96, 154), (GRAY, 165, 111, 234, 154, 165, 197), (DARK, 27, 197, 96, 240, 27, 283)]

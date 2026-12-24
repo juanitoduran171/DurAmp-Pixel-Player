@@ -82,4 +82,6 @@ DurAmp is free. Donations are optional and unlock nothing.
 
 [MIT](LICENSE), Copyright (c) 2026 Juanito Durán. The spectrum analyzer keeps its own MIT notice, listed above.
 
+**The logo is not covered by the MIT License.** The triangle logo is © Juanito Durán, all rights reserved, wherever it appears in this repository: app icon, skins and images. If you publish your own version, use a different logo.
+
 "Pixel" is about the pixel art look. DurAmp is not affiliated with Google Pixel or Winamp. The songs, artists and covers in the screenshots are made up.
