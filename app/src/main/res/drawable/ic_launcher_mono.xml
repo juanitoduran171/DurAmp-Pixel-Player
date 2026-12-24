@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo de Juanito Durán -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillAlpha="1" android:pathData="M40.34,26.17 L55.23,35.45 L40.34,44.72 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.45" android:pathData="M55.23,35.45 L55.23,54.00 L40.34,44.72 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="1" android:pathData="M55.23,35.45 L70.11,44.72 L55.23,54.00 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="1" android:pathData="M40.34,44.72 L55.23,54.00 L40.34,63.28 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M40.34,63.28 L55.23,54.00 L55.23,72.55 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.85" android:pathData="M55.23,54.00 L70.11,63.28 L55.23,72.55 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.45" android:pathData="M70.11,44.72 L70.11,63.28 L55.23,54.00 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.65" android:pathData="M70.11,44.72 L85.00,54.00 L70.11,63.28 Z" />
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.45" android:pathData="M40.34,63.28 L55.23,72.55 L40.34,81.83 Z" />
+</vector>

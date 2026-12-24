@@ -420,7 +420,7 @@ public class SkinView extends View {
             return;
         }
         status = null;
-        String text = "Not-Win Amp";
+        String text = "Duramp";
         if (player != null && player.getMediaItemCount() > 0) {
             MediaMetadata md = player.getMediaMetadata();
             String title = md.title == null ? "" : md.title.toString();
@@ -447,6 +447,47 @@ public class SkinView extends View {
         c.restore();
     }
 
+    private String rateId;
+    private volatile int rateValue;
+
+    /** FLAC y otros no declaran su bitrate: se calcula el promedio (tamaño del audio / duración), una vez por canción. */
+    private int averageBitrate() {
+        androidx.media3.common.MediaItem mi = player.getCurrentMediaItem();
+        Track t = mi == null ? null : Library.get(mi.mediaId);
+        if (t == null || t.durationMs <= 0) return 0;
+        if (!t.uri.equals(rateId)) {
+            rateId = t.uri;
+            rateValue = 0;
+            new Thread(() -> {
+                long bytes = audioBytes(new java.io.File(t.path));
+                post(() -> {
+                    if (!t.uri.equals(rateId)) return;
+                    rateValue = (int) Math.min(Integer.MAX_VALUE, bytes * 8000 / t.durationMs);
+                    invalidate();
+                });
+            }).start();
+        }
+        return rateValue;
+    }
+
+    /** Tamaño del archivo; en FLAC, sin los metadatos del principio (la carátula puede pesar varios MB). */
+    private static long audioBytes(java.io.File f) {
+        long size = f.length();
+        try (java.io.RandomAccessFile r = new java.io.RandomAccessFile(f, "r")) {
+            if (r.readInt() != 0x664C6143) return size; // "fLaC"
+            long pos = 4;
+            int head;
+            do {
+                r.seek(pos);
+                head = r.readInt(); // 1 bit "último", 7 de tipo, 24 de largo
+                pos += 4 + (head & 0xFFFFFF);
+            } while (head >= 0 && pos < size);
+            return pos < size ? size - pos : size;
+        } catch (java.io.IOException e) {
+            return size;
+        }
+    }
+
     private void drawInfo(Canvas c, int mode) {
         int channels = Format.NO_VALUE, rate = Format.NO_VALUE, bitrate = Format.NO_VALUE;
         if (player != null && mode != STOP) {
@@ -461,9 +502,17 @@ public class SkinView extends View {
                 }
             }
         }
+        if (bitrate <= 0 && channels != Format.NO_VALUE) bitrate = averageBitrate();
         if (bitrate > 0) {
-            String k = String.valueOf(Math.min(999, Math.round(bitrate / 1000f)));
-            drawText(c, k, 111 + (3 - k.length()) * 5, 43);
+            String k = String.valueOf(Math.min(9999, Math.round(bitrate / 1000f)));
+            if (k.length() <= 3) {
+                drawText(c, k, 111 + (3 - k.length()) * 5, 43);
+            } else { // sin pérdida: 4 cifras, ocupando el recuadro entero (el clásico solo previó 3)
+                c.save();
+                c.clipRect(108, 40, 127, 52);
+                drawText(c, k, 108, 43);
+                c.restore();
+            }
         }
         if (rate > 0) {
             String k = String.valueOf(Math.min(99, Math.round(rate / 1000f)));
@@ -629,7 +678,7 @@ public class SkinView extends View {
         tp.setTextSize(7f);
         tp.setColor(0xFFE6ECF8);
         tp.setFakeBoldText(true);
-        String t = "S K I N P L A Y";
+        String t = "D U R A M P";
         c.drawText(t, (W - tp.measureText(t)) / 2f, 9.6f, tp);
         tp.setFakeBoldText(false);
     }

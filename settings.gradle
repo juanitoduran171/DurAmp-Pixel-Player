@@ -14,5 +14,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SkinPlay"
+rootProject.name = "Duramp"
 include ':app'

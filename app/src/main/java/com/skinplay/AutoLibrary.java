@@ -131,7 +131,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         Library.check(ctx); // música que entró o salió mientras tanto
         rootParams = params; // trae el límite de pestañas de quien pregunta
         LibraryParams out = new LibraryParams.Builder().setExtras(extras).build();
-        MediaItem root = folder(ROOT, "Not-Win Amp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
+        MediaItem root = folder(ROOT, "Duramp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED);
         return Futures.immediateFuture(LibraryResult.ofItem(root, out));
     }
 
@@ -284,7 +284,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
             int bar = mediaId.lastIndexOf('|');
             Track t = bar >= 0 ? Library.get(mediaId.substring(bar + 1)) : null;
             if (t != null) f.set(LibraryResult.ofItem(song(mediaId.substring(0, bar), t, null), null));
-            else if (mediaId.equals(ROOT)) f.set(LibraryResult.ofItem(folder(ROOT, "Not-Win Amp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), null));
+            else if (mediaId.equals(ROOT)) f.set(LibraryResult.ofItem(folder(ROOT, "Duramp", null, MediaMetadata.MEDIA_TYPE_FOLDER_MIXED), null));
             else {
                 MediaItem dir = folderItem(mediaId);
                 f.set(dir != null ? LibraryResult.ofItem(dir, null)
@@ -458,7 +458,7 @@ final class AutoLibrary implements MediaLibrarySession.Callback {
         return new MediaSession.MediaItemsWithStartPosition(out, Math.min(start, Math.max(0, out.size() - 1)), 0);
     }
 
-    /** "Pon X en Not-Win Amp": artista o género exacto → todo; si no, canciones que coincidan; vacío → aleatorio. */
+    /** "Pon X en Duramp": artista o género exacto → todo; si no, canciones que coincidan; vacío → aleatorio. */
     private List<Track> voiceSearch(String query) {
         String q = Library.norm(query).trim();
         if (q.isEmpty()) {

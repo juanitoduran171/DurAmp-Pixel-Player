@@ -14,7 +14,7 @@
     </queries>
 
     <application
-        android:label="Not-Win Amp"
+        android:label="Duramp"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="true"

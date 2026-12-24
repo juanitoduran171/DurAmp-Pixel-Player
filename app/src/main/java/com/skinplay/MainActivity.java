@@ -103,6 +103,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         super.onCreate(state);
         tab = Library.prefs(this).getString("tab", "artistas");
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC); // botones de volumen = multimedia
+        installBundledSkins();
         skin = loadSavedSkin();
         buildUi();
         applySkin();
@@ -1102,7 +1103,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
     @Override
     public void onMenu() {
         boolean stop = PlaybackService.stopOnClose(this);
-        dialog("Not-Win Amp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…",
+        dialog("Duramp", new String[]{"Elegir carpeta de música", "Actualizar biblioteca", "Skins…",
                 "Detener al cerrar la app: " + (stop ? "sí" : "no"), "Acerca de"}, w -> {
             if (w == 0) pickFolder();
             else if (w == 1) updateLibrary();
@@ -1272,7 +1273,7 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
 
     private void about() {
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Not-Win Amp " + versionName())
+                .setTitle("Duramp " + versionName())
                 .setMessage("Reproductor de música con skins clásicos (.wsz).\n"
                         + "Por Juanito Durán · versión " + versionName() + " (" + versionCode() + ")\n\n"
                         + "Carpeta: " + (Library.root(this) == null ? "(ninguna)" : Library.root(this))
@@ -1465,11 +1466,54 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         return d;
     }
 
+    /** Skins que vienen con la app (assets/skins): se copian junto a las importadas y no se borran. */
+    private final java.util.Set<String> bundledSkins = new java.util.HashSet<>();
+
+    private void installBundledSkins() {
+        android.content.SharedPreferences p = Library.prefs(this);
+        java.util.Set<String> ours = new java.util.HashSet<>(p.getStringSet("bundledSkins", new java.util.HashSet<>()));
+        boolean updated = p.getInt("bundledVersion", 0) != versionCode();
+        try {
+            String[] names = getAssets().list("skins");
+            if (names == null) return;
+            for (String n : names) {
+                File out = new File(skinDir(), n);
+                // si la persona ya tenía una suya con ese nombre, se respeta
+                if (out.exists() && !(updated && ours.contains(n))) {
+                    if (ours.contains(n)) bundledSkins.add(n);
+                    continue;
+                }
+                File tmp = new File(getCacheDir(), "incluida.wsz");
+                try (InputStream in = getAssets().open("skins/" + n); OutputStream os = new FileOutputStream(tmp)) {
+                    byte[] buf = new byte[16384];
+                    int k;
+                    while ((k = in.read(buf)) > 0) os.write(buf, 0, k);
+                }
+                if (tmp.renameTo(out)) {
+                    ours.add(n);
+                    bundledSkins.add(n);
+                }
+            }
+            p.edit().putStringSet("bundledSkins", ours).putInt("bundledVersion", (int) versionCode()).apply();
+        } catch (java.io.IOException ignored) {
+            // quedan las que haya; se intenta de nuevo al abrir
+        }
+    }
+
+    /** La skin con la que arranca una instalación nueva. */
+    private static final String DEFAULT_SKIN = "Duramp.wsz";
+
+    /** Archivo de la skin elegida; "" = estilo sencillo, sin skin. */
+    private String savedSkinFile() {
+        return Library.prefs(this).getString("skin", DEFAULT_SKIN);
+    }
+
     private Skin loadSavedSkin() {
-        String name = Library.prefs(this).getString("skin", "");
-        if (!name.isEmpty()) {
+        String name = savedSkinFile();
+        if (name.isEmpty()) return Skin.builtIn(); // eligió el estilo sencillo
+        for (String n : new String[]{name, DEFAULT_SKIN}) {
             try {
-                return Skin.load(new File(skinDir(), name));
+                return Skin.load(new File(skinDir(), n));
             } catch (Exception ignored) {
             }
         }
@@ -1483,13 +1527,13 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
         Collections.sort(names, Library.COLLATOR);
         List<String> items = new ArrayList<>();
         items.add("Importar skin (.wsz)…");
-        items.add(skin.builtIn ? "● Predeterminada" : "Predeterminada");
-        String current = Library.prefs(this).getString("skin", "");
+        items.add(skin.builtIn ? "● Estilo sencillo" : "Estilo sencillo");
+        String current = savedSkinFile();
         for (String n : names) {
             String shown = n.replaceAll("(?i)\\.(wsz|zip)$", "");
             items.add(n.equals(current) && !skin.builtIn ? "● " + shown : shown);
         }
-        if (!skin.builtIn) items.add("Borrar el skin actual");
+        if (!skin.builtIn && !bundledSkins.contains(current)) items.add("Borrar el skin actual");
         dialog("Skins", items.toArray(new String[0]), w -> {
             if (w == 0) {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1508,7 +1552,9 @@ public class MainActivity extends Activity implements SkinView.Host, PlaylistFra
             } else {
                 //noinspection ResultOfMethodCallIgnored
                 new File(skinDir(), current).delete();
-                setSkin(Skin.builtIn(), "");
+                Library.prefs(this).edit().putString("skin", DEFAULT_SKIN).apply();
+                skin = loadSavedSkin();
+                applySkin();
             }
         });
     }
