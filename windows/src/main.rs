@@ -17,6 +17,7 @@ mod single;
 mod skin;
 mod store;
 mod tags;
+mod taskbar;
 mod text;
 mod view;
 mod vis;

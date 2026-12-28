@@ -19,6 +19,9 @@ use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::units::{Time, TimeBase};
+use windows_sys::Win32::System::Threading::{
+    AvSetMmThreadCharacteristicsW, GetCurrentThread, GetThreadPriority, SetThreadPriority, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_TIME_CRITICAL,
+};
 
 type Frame = [f32; 2];
 
@@ -92,6 +95,12 @@ struct Shared {
     device_lost: AtomicBool,
 }
 
+/// Lo que Windows tiene ya entregado. Con el mínimo (~20 ms), abrir un programa pesado cortaba el sonido; con más, el
+/// volumen y la pausa tardarían en notarse.
+const OUTPUT_MS: u32 = 100;
+/// Segundos decodificados por adelantado: aguanta un disco ocupado
+const AHEAD: usize = 3;
+
 /// Si nadie lo recoge, lo que se guarda para el analizador (~1 s)
 const ANA_MAX: usize = 1 << 16;
 
@@ -112,6 +121,47 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `Buf` tomado por un hilo que no es el del sonido.
+struct Held<'a> {
+    // Se suelta antes de devolver la prioridad
+    buf: std::mem::ManuallyDrop<MutexGuard<'a, Buf>>,
+    before: i32,
+}
+
+impl Shared {
+    /// Toma `buf` con prioridad máxima mientras lo tenga. Sin esto, con el PC ocupado Windows puede dejar en pausa a la
+    /// ventana justo con el candado cogido, y el sonido se corta esperándola.
+    fn hold(&self) -> Held<'_> {
+        unsafe {
+            let before = GetThreadPriority(GetCurrentThread());
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+            Held { buf: std::mem::ManuallyDrop::new(lock(&self.buf)), before }
+        }
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            std::mem::ManuallyDrop::drop(&mut self.buf);
+            SetThreadPriority(GetCurrentThread(), self.before);
+        }
+    }
+}
+
+impl std::ops::Deref for Held<'_> {
+    type Target = Buf;
+    fn deref(&self) -> &Buf {
+        &self.buf
+    }
+}
+
+impl std::ops::DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Buf {
+        &mut self.buf
+    }
+}
+
 enum Cmd {
     Load { gen: u64, id: u64, path: PathBuf, at_ms: u64 },
     Stop,
@@ -125,7 +175,7 @@ pub struct Audio {
 impl Audio {
     pub fn new(eq: Arc<EqSettings>) -> Audio {
         let sh = Arc::new(Shared {
-            buf: Mutex::new(Buf { rate: 48000, ..Default::default() }),
+            buf: Mutex::new(Buf { rate: 48000, q: VecDeque::with_capacity(1 << 18), ..Default::default() }),
             playing: AtomicBool::new(false),
             volume: AtomicU32::new(1f32.to_bits()),
             eq,
@@ -144,7 +194,7 @@ impl Audio {
 
     /// Carga una canción en la posición dada. También sirve para saltar dentro de la misma.
     pub fn load(&self, id: u64, path: &Path, at_ms: u64) {
-        let mut b = lock(&self.sh.buf);
+        let mut b = self.sh.hold();
         b.gen += 1;
         b.events.clear();
         // Si es un salto, los datos de la canción siguen visibles mientras se busca la posición
@@ -155,7 +205,7 @@ impl Audio {
 
     pub fn stop(&self) {
         self.set_playing(false);
-        let mut b = lock(&self.sh.buf);
+        let mut b = self.sh.hold();
         b.gen += 1;
         b.events.clear();
         b.flush(None);
@@ -183,15 +233,15 @@ impl Audio {
     }
 
     pub fn position_ms(&self) -> u64 {
-        lock(&self.sh.buf).position()
+        self.sh.hold().position()
     }
 
     pub fn info(&self) -> Option<Info> {
-        lock(&self.sh.buf).cur.as_ref().map(|m| m.info)
+        self.sh.hold().cur.as_ref().map(|m| m.info)
     }
 
     pub fn events(&self) -> Vec<Event> {
-        let mut b = lock(&self.sh.buf);
+        let mut b = self.sh.hold();
         let gen = b.gen;
         b.events.drain(..).filter(|e| e.0 == gen).map(|e| e.1).collect()
     }
@@ -206,8 +256,15 @@ impl Audio {
 
     /// Pasa a `out` lo que sonó desde la última vez y devuelve la frecuencia de muestreo.
     pub fn take_analyzed(&self, out: &mut Vec<Frame>) -> u32 {
-        out.append(&mut lock(&self.sh.ana));
-        lock(&self.sh.tap).rate
+        let (rate, delay) = {
+            let t = lock(&self.sh.tap);
+            (t.rate, t.delay)
+        };
+        // Lo último todavía no se oye
+        let mut a = lock(&self.sh.ana);
+        let ready = a.len().saturating_sub(delay);
+        out.extend(a.drain(..ready));
+        rate
     }
 
     /// Copia lo que está sonando para el visualizador y devuelve la frecuencia de muestreo.
@@ -266,17 +323,21 @@ impl Output {
             }
         }
         if self.sh.ana_on.load(Relaxed) {
-            let mut a = lock(&self.sh.ana);
-            if a.len() + self.frames.len() <= ANA_MAX {
-                a.extend_from_slice(&self.frames);
+            // El sonido no espera a nadie: si la ventana lo está leyendo, este trozo no se dibuja
+            if let Ok(mut a) = self.sh.ana.try_lock() {
+                if a.len() + self.frames.len() <= ANA_MAX {
+                    a.extend_from_slice(&self.frames);
+                }
             }
         }
         self.eq.refresh(&self.sh.eq);
         let target = f32::from_bits(self.sh.volume.load(Relaxed));
-        let mut tap = lock(&self.sh.tap);
+        let mut tap = self.sh.tap.try_lock().ok();
         for f in &mut self.frames {
             let s = self.eq.process(*f);
-            tap.push((s[0] + s[1]) * 0.5);
+            if let Some(t) = &mut tap {
+                t.push((s[0] + s[1]) * 0.5);
+            }
             self.vol += (target - self.vol) * 0.003;
             *f = [(s[0] * self.vol).clamp(-1.0, 1.0), (s[1] * self.vol).clamp(-1.0, 1.0)];
         }
@@ -285,20 +346,44 @@ impl Output {
     }
 }
 
-fn open_stream(sh: &Arc<Shared>) -> Result<(cpal::Stream, u32, String), String> {
+/// Windows trata este hilo como audio profesional: pasa delante de los demás programas.
+fn boost() {
+    let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+    unsafe { AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut 0) };
+}
+
+/// Lo que más tardó en llegar una entrega de sonido, en ms: si pasa de lo que tenía Windows, se oyó un corte
+#[cfg(test)]
+static WORST: AtomicU32 = AtomicU32::new(0);
+
+fn open_stream(sh: &Arc<Shared>, buffer_ms: u32) -> Result<(cpal::Stream, u32, String), String> {
     let dev = cpal::default_host().default_output_device().ok_or("sin salida de audio")?;
     let name = dev.name().unwrap_or_default();
     let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
     let (rate, ch) = (cfg.sample_rate().0, cfg.channels() as usize);
-    lock(&sh.tap).rate = rate;
+    let mut config = cfg.config();
+    let buffer = rate * buffer_ms / 1000;
+    config.buffer_size = cpal::BufferSize::Fixed(buffer);
+    {
+        let mut t = lock(&sh.tap);
+        (t.rate, t.delay) = (rate, buffer as usize);
+    }
+    let mut boosted = false;
+    #[cfg(test)]
+    let mut last = Instant::now();
     let mut out = Output::new(sh.clone(), rate);
     let lost = sh.clone();
     let on_err = move |_| lost.device_lost.store(true, Relaxed);
     macro_rules! build {
         ($t:ty, $conv:expr) => {
             dev.build_output_stream(
-                &cfg.config(),
+                &config,
                 move |data: &mut [$t], _: &cpal::OutputCallbackInfo| {
+                    if !std::mem::replace(&mut boosted, true) {
+                        boost();
+                    }
+                    #[cfg(test)]
+                    WORST.fetch_max(std::mem::replace(&mut last, Instant::now()).elapsed().as_millis() as u32, Relaxed);
                     out.fill(data.len() / ch);
                     for (d, f) in data.chunks_mut(ch).zip(&out.frames) {
                         if ch == 1 {
@@ -347,11 +432,12 @@ impl Engine {
     }
 
     fn run(mut self) {
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
         self.open_device();
         let mut out = Vec::new();
         loop {
-            let buffered = lock(&self.sh.buf).q.len();
-            let busy = self.stream.is_some() && self.dec.is_some() && buffered < self.rate() as usize;
+            let buffered = self.sh.hold().q.len();
+            let busy = self.stream.is_some() && self.dec.is_some() && buffered < self.rate() as usize * AHEAD;
             let cmd = if busy {
                 match self.rx.try_recv() {
                     Err(TryRecvError::Disconnected) => return,
@@ -368,7 +454,7 @@ impl Engine {
                     (self.gen, self.id, self.path) = (gen, id, path);
                     self.ended = false;
                     // Al arrastrar la barra llegan varias órdenes seguidas: solo importa la última
-                    if lock(&self.sh.buf).gen == gen {
+                    if self.sh.hold().gen == gen {
                         self.open(at_ms, How::Now);
                     }
                     continue;
@@ -397,7 +483,7 @@ impl Engine {
     fn open_device(&mut self) {
         self.stream = None;
         self.sh.device_lost.store(false, Relaxed);
-        self.stream = open_stream(&self.sh).ok();
+        self.stream = open_stream(&self.sh, OUTPUT_MS).ok();
         self.checked = Instant::now();
     }
 
@@ -415,22 +501,22 @@ impl Engine {
         if now.is_none() && self.stream.is_none() {
             return;
         }
-        let old = lock(&self.sh.buf).rate;
+        let old = self.sh.hold().rate;
         self.open_device();
         if self.stream.is_some() && self.rate() != old {
             // Lo que hay en el búfer está a otra frecuencia: se vuelve a decodificar desde aquí
             let (pos, cur) = {
-                let b = lock(&self.sh.buf);
+                let b = self.sh.hold();
                 (b.position(), b.cur.as_ref().map(|m| m.id))
             };
             if self.ended || cur.is_none() {
-                lock(&self.sh.buf).rate = self.rate();
+                self.sh.hold().rate = self.rate();
             } else if cur == Some(self.id) {
                 self.open(pos, How::Now);
             } else {
                 // Ya se estaba decodificando la siguiente: se pasa directo a ella
                 self.open(0, How::Now);
-                let mut b = lock(&self.sh.buf);
+                let mut b = self.sh.hold();
                 if b.gen == self.gen {
                     let e = (self.gen, Event::Started(self.id));
                     b.events.push(e);
@@ -446,7 +532,7 @@ impl Engine {
         let rate = self.rate();
         match Source::open(&self.path, rate, at_ms) {
             Ok(mut src) => {
-                let mut b = lock(&self.sh.buf);
+                let mut b = self.sh.hold();
                 if b.gen != self.gen {
                     return;
                 }
@@ -469,7 +555,7 @@ impl Engine {
         self.dec = None;
         self.eof = false;
         self.ended = true;
-        lock(&self.sh.buf).events.push((self.gen, Event::Failed(self.id, e)));
+        self.sh.hold().events.push((self.gen, Event::Failed(self.id, e)));
     }
 
     fn decode(&mut self, out: &mut Vec<Frame>) {
@@ -495,7 +581,7 @@ impl Engine {
             src.fade_in -= 1;
         }
         {
-            let mut b = lock(&self.sh.buf);
+            let mut b = self.sh.hold();
             if b.gen != self.gen {
                 return;
             }
@@ -538,7 +624,7 @@ impl Engine {
             }
         } else if buffered == 0 {
             self.ended = true;
-            lock(&self.sh.buf).events.push((self.gen, Event::Ended));
+            self.sh.hold().events.push((self.gen, Event::Ended));
         }
     }
 }
@@ -904,6 +990,44 @@ mod tests {
     }
 
     /// Motor completo sin tarjeta de sonido: la prueba consume el búfer como lo haría la salida.
+    /// Con el sonido real, en silencio, y todos los núcleos ocupados por hilos con más prioridad que la ventana.
+    #[test]
+    #[ignore]
+    fn keeps_sounding_under_load() {
+        let p = wav("carga.wav", 44100, &sine(440.0, 44100, 44100 * 30));
+        let a = Audio::new(Default::default());
+        a.set_volume(0.0);
+        a.load(1, &p, 0);
+        a.set_playing(true);
+        std::thread::sleep(Duration::from_millis(1000));
+        WORST.store(0, Relaxed);
+        let from = a.position_ms();
+        let start = Instant::now();
+        let end = start + Duration::from_secs(10);
+        std::thread::scope(|s| {
+            for _ in 0..std::thread::available_parallelism().unwrap().get() * 2 {
+                s.spawn(|| {
+                    unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                    while Instant::now() < end {
+                        std::hint::black_box((0..10_000).map(|i| (i as f64).sqrt()).sum::<f64>());
+                    }
+                });
+            }
+            // Como la ventana, pero sin descanso
+            s.spawn(|| {
+                let mut out = [0.0; crate::vis::N];
+                while Instant::now() < end {
+                    a.read_tap(&mut out);
+                    a.events();
+                }
+            });
+        });
+        let (worst, moved, real) = (WORST.load(Relaxed), a.position_ms() - from, start.elapsed().as_millis() as u64);
+        println!("mayor espera entre entregas: {worst} ms de {OUTPUT_MS}; sonaron {moved} ms en {real} ms");
+        assert!(worst < OUTPUT_MS);
+        assert!(moved.abs_diff(real) < 60);
+    }
+
     #[test]
     fn plays_two_songs_without_a_gap() {
         let tone = sine(480.0, 48000, 48000);

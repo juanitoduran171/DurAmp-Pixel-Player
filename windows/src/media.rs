@@ -12,6 +12,7 @@ pub enum Key {
     Prev,
     SeekBy(i64),
     SeekTo(u64),
+    Favorite,
 }
 
 pub struct Media {

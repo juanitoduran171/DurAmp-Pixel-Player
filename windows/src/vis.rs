@@ -37,26 +37,29 @@ pub const DEFAULT_COLORS: [u32; 24] = [
 
 /// Últimas muestras que salieron hacia el altavoz (mezcladas a mono).
 pub struct Tap {
-    ring: [f32; N],
+    ring: Vec<f32>,
     at: usize,
-    filled: bool,
     pub rate: u32,
+    /// Cuadros que ya salieron de aquí pero aún no se oyen: esperan en el búfer de Windows
+    pub delay: usize,
 }
 
 impl Tap {
     pub fn new() -> Self {
-        Tap { ring: [0.0; N], at: 0, filled: false, rate: 44100 }
+        Tap { ring: vec![0.0; 1 << 15], at: 0, rate: 44100, delay: 0 }
     }
     pub fn push(&mut self, s: f32) {
-        self.ring[self.at] = s;
-        self.at = (self.at + 1) % N;
-        self.filled |= self.at == 0;
+        let n = self.ring.len();
+        self.ring[self.at % n] = s;
+        self.at += 1;
     }
     pub fn read(&self, out: &mut [f32; N]) -> bool {
+        let n = self.ring.len();
+        let Some(from) = self.at.checked_sub(N + self.delay.min(n - N)) else { return false };
         for (i, o) in out.iter_mut().enumerate() {
-            *o = self.ring[(self.at + i) % N];
+            *o = self.ring[(from + i) % n];
         }
-        self.filled
+        true
     }
 }
 

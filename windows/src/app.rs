@@ -12,6 +12,7 @@ use crate::panel::Panel;
 use crate::queue::{norm, Item, Queue, Rng, Sort};
 use crate::skin::{Sheet, Skin, BUNDLED};
 use crate::store::{self, Settings};
+use crate::taskbar::{self, Taskbar};
 use crate::tags::{self, Tags};
 use crate::text::{blend, Target, Text};
 use crate::tr;
@@ -183,6 +184,7 @@ pub struct App {
     /// Movió la lista a mano y dejó la canción actual fuera de la vista: no se le mueve
     away: bool,
     media: Option<Media>,
+    taskbar: Option<Taskbar>,
     media_seen: Option<(u64, Mode, u64)>,
 
     panel: Panel,
@@ -272,6 +274,7 @@ impl App {
             navigated: now - DOUBLE_CLICK,
             away: false,
             media: None,
+            taskbar: None,
             media_seen: None,
             set,
         };
@@ -830,6 +833,13 @@ impl App {
         self.media_seen = Some(now);
     }
 
+    fn update_taskbar(&self) {
+        let Some(t) = &self.taskbar else { return };
+        let song = self.queue.current();
+        let favorite = song.is_some_and(|i| self.me.is_favorite(&i.path));
+        t.show(taskbar::State { song: song.is_some(), playing: self.mode == Mode::Play, favorite });
+    }
+
     fn media_key(&mut self, k: media::Key) {
         match k {
             media::Key::Play if self.mode != Mode::Play => self.act(Hit::Play),
@@ -840,6 +850,7 @@ impl App {
             media::Key::Prev => self.act(Hit::Prev),
             media::Key::SeekBy(d) => self.seek_by(d),
             media::Key::SeekTo(p) => self.seek_to(p),
+            media::Key::Favorite => self.heart(),
             _ => {}
         }
     }
@@ -1984,6 +1995,8 @@ impl ApplicationHandler<Msg> for App {
         self.resize();
         let proxy = self.proxy.clone();
         self.media = self.hwnd().and_then(|h| Media::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
+        let proxy = self.proxy.clone();
+        self.taskbar = self.hwnd().and_then(|h| Taskbar::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
         self.scan(None);
 
         if let Some(h) = self.hwnd() {
@@ -2198,6 +2211,7 @@ impl ApplicationHandler<Msg> for App {
                 self.clear_ab();
             }
             self.update_media();
+            self.update_taskbar();
             let busy = !self.minimized && self.redraw();
             self.next_tick = now + Duration::from_millis(if busy { 33 } else { 110 });
         }
