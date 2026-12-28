@@ -11,12 +11,16 @@ struct Glyph {
 }
 
 /// En orden de preferencia; las de respaldo (símbolos, chino, japonés, coreano) se cargan solo si hacen falta.
-const FILES: [&str; 6] = ["segoeui.ttf", "arial.ttf", "seguisym.ttf", "msyh.ttc", "YuGothM.ttc", "malgun.ttf"];
+const FILES: [&str; 7] = ["segoeui.ttf", "arial.ttf", "seguisym.ttf", "msyh.ttc", "YuGothM.ttc", "malgun.ttf", BOLD];
+const BOLD: &str = "segoeuib.ttf";
 
 #[derive(Default)]
 pub struct Text {
     fonts: Vec<Option<FontVec>>,
-    chars: HashMap<char, (usize, GlyphId)>,
+    tried: [bool; FILES.len()],
+    /// Usa la negrita, donde la haya
+    pub bold: bool,
+    chars: HashMap<(char, bool), (usize, GlyphId)>,
     glyphs: HashMap<(usize, GlyphId, u32), Glyph>,
 }
 
@@ -30,15 +34,20 @@ pub struct Target<'a> {
 
 impl Text {
     fn lookup(&mut self, ch: char) -> Option<(usize, GlyphId)> {
-        if let Some(&g) = self.chars.get(&ch) {
+        if let Some(&g) = self.chars.get(&(ch, self.bold)) {
             return Some(g);
         }
         let mut found = None;
-        for i in 0..FILES.len() {
-            if i == self.fonts.len() {
+        if self.fonts.is_empty() {
+            self.fonts.resize_with(FILES.len(), || None);
+            self.tried = [false; FILES.len()];
+        }
+        let last = FILES.len() - 1;
+        for i in self.bold.then_some(last).into_iter().chain(0..last) {
+            if !std::mem::replace(&mut self.tried[i], true) {
                 let dir = std::env::var("WINDIR").unwrap_or("C:\\Windows".into());
                 let data = std::fs::read(format!("{dir}\\Fonts\\{}", FILES[i])).ok();
-                self.fonts.push(data.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok()));
+                self.fonts[i] = data.and_then(|d| FontVec::try_from_vec_and_index(d, 0).ok());
             }
             let Some(f) = &self.fonts[i] else { continue };
             let id = f.glyph_id(ch);
@@ -50,7 +59,7 @@ impl Text {
             found = found.or(Some((i, id)));
         }
         if let Some(g) = found {
-            self.chars.insert(ch, g);
+            self.chars.insert((ch, self.bold), g);
         }
         found
     }
@@ -78,6 +87,34 @@ impl Text {
             out.push(c);
         }
         out.push('…');
+        out
+    }
+
+    /// Corta en filas de ancho `max`, por palabras; una palabra que no cabe sola se parte.
+    pub fn wrap(&mut self, s: &str, size: f32, max: f32) -> Vec<String> {
+        let (mut out, mut row) = (Vec::new(), String::new());
+        for word in s.split_whitespace() {
+            if !row.is_empty() {
+                if self.width(&row, size) + self.width(" ", size) + self.width(word, size) <= max {
+                    row.push(' ');
+                } else {
+                    out.push(std::mem::take(&mut row));
+                }
+            }
+            let mut w = self.width(&row, size);
+            for c in word.chars() {
+                let a = self.advance(c, size);
+                if w + a > max && !row.is_empty() {
+                    out.push(std::mem::take(&mut row));
+                    w = 0.0;
+                }
+                row.push(c);
+                w += a;
+            }
+        }
+        if !row.is_empty() || out.is_empty() {
+            out.push(row);
+        }
         out
     }
 

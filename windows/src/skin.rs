@@ -60,7 +60,27 @@ pub struct Skin {
     pub normal_bg: u32,
     pub selected_bg: u32,
     pub vis_colors: [u32; 24],
+    /// Marco de gen.bmp, si el skin lo trae
+    pub gen: Option<Gen>,
+    /// Colores del panel de carátula y letra
+    pub panel: Colors,
 }
+
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Colors {
+    pub bg: u32,
+    pub normal: u32,
+    pub current: u32,
+    pub art_bg: u32,
+}
+
+/// Dónde está cada letra (x, ancho) del alfabeto de gen.bmp.
+pub struct Gen {
+    pub letters: [(i32, i32); 26],
+}
+
+/// Fila del alfabeto de gen.bmp con la ventana activa; 8 más abajo, inactiva
+pub const GEN_LETTERS: i32 = 88;
 
 pub const BUNDLED: [(&str, &[u8]); 2] = [
     ("DurAmp", include_bytes!("../../app/src/main/assets/skins/DurAmp.wsz")),
@@ -90,6 +110,8 @@ impl Skin {
             normal_bg: 0,
             selected_bg: 0x0000C6,
             vis_colors: crate::vis::DEFAULT_COLORS,
+            gen: None,
+            panel: Colors::default(),
         };
         for i in 0..zip.len() {
             let Ok(f) = zip.by_index(i) else { continue };
@@ -125,6 +147,13 @@ impl Skin {
         if !s.sheets.contains_key("main") {
             return Err(crate::tr("El archivo no tiene main.bmp", "The file has no main.bmp").into());
         }
+        s.gen = s.own("gen").and_then(find_gen);
+        s.panel = Colors { bg: s.normal_bg, normal: s.normal, current: s.current, art_bg: s.selected_bg };
+        if let (Some(_), Some(g)) = (&s.gen, s.own("genex").filter(|g| g.w >= 86)) {
+            // Fondo y texto de los elementos, fondo de la ventana y texto resaltado
+            let (bg, normal, art_bg, hi) = (g.px[48], g.px[50], g.px[52], g.px[84]);
+            s.panel = Colors { bg, normal, art_bg, current: if hi != bg && hi != normal { hi } else { g.px[56] } };
+        }
         Ok(s)
     }
 
@@ -157,6 +186,40 @@ impl Skin {
         let ok = |s: &&Sheet| s.w >= w && s.h >= h;
         self.sheets.get(name).filter(ok).or_else(|| self.base.as_ref()?.sheets.get(name).filter(ok))
     }
+}
+
+/// Algunos skins solo traen el alfabeto y el resto en un color: esos no sirven de marco.
+fn find_gen(g: &Sheet) -> Option<Gen> {
+    let y0 = GEN_LETTERS as usize;
+    if g.w < 180 || g.h < y0 + 7 {
+        return None;
+    }
+    let at = |x: usize, y: usize| g.px[y * g.w + x];
+    let mut colors = std::collections::HashSet::new();
+    colors.extend((0..20).step_by(2).flat_map(|y| (0..155).step_by(3).map(move |x| at(x, y))));
+    colors.extend((42..71).step_by(2).flat_map(|y| (0..178).step_by(3).map(move |x| at(x, y))));
+    if colors.len() < 6 {
+        return None;
+    }
+    let sep = at(0, y0);
+    let (mut letters, mut x) = ([(0, 0); 26], 1);
+    for l in &mut letters {
+        let end = (x..g.w).find(|&e| at(e, y0) == sep).unwrap_or(g.w);
+        if end <= x {
+            return None;
+        }
+        // Sin las columnas vacías de los lados: el color de fondo es el que más se repite
+        let cell = |x: usize| (y0..y0 + 7).map(move |y| at(x, y));
+        let mut count: HashMap<u32, u32> = HashMap::new();
+        (x..end).flat_map(cell).for_each(|c| *count.entry(c).or_default() += 1);
+        let bg = count.into_iter().max_by_key(|c| (c.1, c.0))?.0;
+        let ink = |&x: &usize| cell(x).any(|c| c != bg);
+        let a = (x..end).find(ink).unwrap_or(x);
+        let b = (x..end).rev().find(ink).unwrap_or(end - 1);
+        *l = (a as i32, (b + 1 - a) as i32);
+        x = end + 1;
+    }
+    Some(Gen { letters })
 }
 
 fn decode_bmp(data: &[u8]) -> Option<Sheet> {
@@ -213,6 +276,20 @@ pub fn draw_text(c: &mut Sheet, skin: &Skin, s: &str, x: i32, y: i32, clip: Opti
     }
 }
 
+/// Como `draw_text`, pero solo la tinta, en `color`: para ponerlo sobre cualquier fondo.
+pub fn draw_ink(c: &mut Sheet, skin: &Skin, s: &str, x: i32, y: i32, color: u32) {
+    let Some(t) = skin.sheet_min("text", 155, 18) else { return };
+    let bg = t.px[30 * 5]; // el espacio
+    for (i, ch) in s.chars().enumerate() {
+        let (gc, gr) = glyph(ch).unwrap_or((30, 0));
+        for (dy, dx) in (0..6).flat_map(|dy| (0..5).map(move |dx| (dy, dx))) {
+            if t.px[(gr * 6 + dy) as usize * t.w + (gc * 5 + dx) as usize] != bg {
+                c.fill(x + i as i32 * 5 + dx, y + dy, 1, 1, color);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +301,7 @@ mod tests {
             for n in ["main", "titlebar", "cbuttons", "numbers", "playpaus", "monoster", "shufrep", "posbar", "volume", "balance", "text", "eqmain", "pledit"] {
                 assert!(s.own(n).is_some(), "falta {n}");
             }
+            assert!(s.gen.is_some() && s.panel.current == 0xE5EA31 && s.panel.normal == 0xC9CCC4);
             assert_eq!(s.current, 0xE5EA31);
             assert_eq!(s.vis_colors[2], 0xE5EA31);
         }

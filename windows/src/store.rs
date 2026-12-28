@@ -20,6 +20,8 @@ pub struct Settings {
     pub skin: String,
     pub scale: u32, // 0 = según la pantalla
     pub show_eq: bool,
+    /// Carátula y letra; el ecualizador ocupa el mismo lugar
+    pub show_lyrics: bool,
     pub show_list: bool,
     pub list_h: i32,
     /// Pestaña abierta
@@ -45,6 +47,7 @@ impl Default for Settings {
             skin: "DurAmp".into(),
             scale: 0,
             show_eq: false,
+            show_lyrics: true,
             show_list: true,
             list_h: 232,
             tab: 0,

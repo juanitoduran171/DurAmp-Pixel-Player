@@ -56,7 +56,7 @@ pub fn read(p: &Path) -> Option<Tags> {
 }
 
 /// Etiquetas UTF-8 leídas como Latin-1 ("ArcÃ¡ngel" → "Arcángel").
-fn fix_mojibake(s: &str) -> String {
+pub fn fix_mojibake(s: &str) -> String {
     let bytes: Option<Vec<u8>> = s.chars().map(|c| u8::try_from(c as u32).ok()).collect();
     match bytes {
         Some(b) if b.iter().any(|b| matches!(b, 0xC2 | 0xC3 | 0xC5 | 0xE2)) => String::from_utf8(b).unwrap_or_else(|_| s.into()),

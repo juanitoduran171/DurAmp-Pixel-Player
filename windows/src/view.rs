@@ -3,7 +3,8 @@
 
 use crate::audio::Info;
 use crate::eq::{EqSettings, BANDS, MAX_DB};
-use crate::skin::{draw_text, Clip, Sheet, Skin};
+use crate::skin::{draw_ink, draw_text, Clip, Gen, Sheet, Skin, GEN_LETTERS};
+use crate::tr;
 use crate::vis;
 
 pub const W: i32 = 275;
@@ -14,6 +15,15 @@ pub const LIST_TOP: i32 = 20;
 pub const LIST_BOTTOM: i32 = 38;
 pub const LIST_LEFT: i32 = 12;
 pub const LIST_RIGHT: i32 = 20;
+/// Carátula en su panel: x, y, lado
+pub const ART: (i32, i32, i32) = (14, 22, 78);
+/// Letra en su panel (el ancho depende del marco)
+pub const LYRICS_X: i32 = 98;
+pub const LYRICS_Y: i32 = 22;
+pub const LYRICS_H: i32 = 78;
+const LYRICS_BOTTOM: i32 = 14;
+const GEN_LEFT: i32 = 11;
+const GEN_RIGHT: i32 = 8;
 const HANDLE_H: i32 = 18;
 const SLIDER_Y: i32 = 38;
 const SLIDER_H: i32 = 63;
@@ -37,20 +47,30 @@ pub enum Hit {
     Drag,
     // Ecualizador (None = preamp)
     EqClose, EqOn, EqPresets, Slider(Option<usize>),
+    // Carátula y letra
+    LyricsClose, Lyrics,
     // Lista
     PlClose, Add, Rem, Sel, Misc, List, Scroll, Rows, Resize, Strip,
+}
+
+/// Lo que va entre la ventana principal y la lista.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Middle {
+    None,
+    Eq,
+    Lyrics,
 }
 
 /// Qué partes se ven y dónde empieza cada una.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Layout {
-    pub eq: bool,
+    pub middle: Middle,
     pub list: Option<i32>, // alto
 }
 
 impl Layout {
     pub fn list_y(&self) -> i32 {
-        PANEL + if self.eq { PANEL } else { 0 }
+        PANEL + if self.middle == Middle::None { 0 } else { PANEL }
     }
     pub fn height(&self) -> i32 {
         self.list_y() + self.list.map_or(0, |h| h + STRIP)
@@ -94,8 +114,10 @@ fn put(c: &mut Sheet, s: &Skin, sheet: &str, sx: i32, sy: i32, w: i32, h: i32, x
 
 pub fn draw(c: &mut Sheet, v: &Scene) {
     draw_main(c, v);
-    if v.layout.eq {
-        draw_eq(c, v, PANEL);
+    match v.layout.middle {
+        Middle::Eq => draw_eq(c, v, PANEL),
+        Middle::Lyrics => draw_lyrics(c, v, PANEL),
+        Middle::None => {}
     }
     if let Some(h) = v.layout.list {
         draw_list(c, v, v.layout.list_y(), h);
@@ -171,7 +193,7 @@ fn draw_main(c: &mut Sheet, v: &Scene) {
     put(c, s, sheet, 9, (bal.abs() * 27.0).round() as i32 * 15, 38, 13, 177, 57);
     put(c, s, sheet, if down(Hit::Bal) { 0 } else { 15 }, 422, 14, 11, 177 + ((bal + 1.0) * 12.0).round() as i32, 58);
 
-    for (hit, on, sx, px, x) in [(Hit::Eq, v.layout.eq, 0, 46, 219), (Hit::Pl, v.layout.list.is_some(), 23, 69, 242)] {
+    for (hit, on, sx, px, x) in [(Hit::Eq, v.layout.middle == Middle::Eq, 0, 46, 219), (Hit::Pl, v.layout.list.is_some(), 23, 69, 242)] {
         put(c, s, "shufrep", if down(hit) { px } else { sx }, if on { 73 } else { 61 }, 23, 12, x, 58);
     }
 
@@ -269,6 +291,105 @@ fn draw_eq(c: &mut Sheet, v: &Scene, y0: i32) {
     }
 }
 
+/// Ancho de la letra: el borde derecho de gen.bmp es más delgado.
+pub fn lyrics_w(s: &Skin) -> i32 {
+    if s.gen.is_some() { W - GEN_RIGHT - 3 - LYRICS_X } else { 154 }
+}
+
+/// Solo el marco y los fondos; el contenido lo dibuja `panel` a la resolución de la ventana.
+fn draw_lyrics(c: &mut Sheet, v: &Scene, y0: i32) {
+    let s = v.skin;
+    c.fill(0, y0, W, PANEL, s.panel.bg);
+    if let (Some(g), Some(b)) = (&s.gen, s.own("gen")) {
+        draw_gen_frame(c, v, y0, g, b);
+        c.fill(GEN_LEFT, y0 + 20, W - GEN_RIGHT - GEN_LEFT, PANEL - 20 - LYRICS_BOTTOM, s.panel.art_bg);
+        c.fill(LYRICS_X - 2, y0 + LYRICS_Y - 1, lyrics_w(s) + 3, LYRICS_H + 2, s.panel.bg);
+        return;
+    }
+    // Marco de la lista, sin sus botones
+    let Some(b) = s.sheet_min("pledit", 280, 110) else { return };
+    let (ty, end) = (if v.focused { 0 } else { 21 }, y0 + PANEL);
+    for x in (25..W - 25).step_by(25) {
+        c.blit(b, 127, ty, 25, LIST_TOP, x, y0, Some((25, y0, W - 25, end)));
+    }
+    c.blit(b, 0, ty, 25, LIST_TOP, 0, y0, None);
+    c.blit(b, 153, ty, 25, LIST_TOP, W - 25, y0, None);
+    if v.pressed == Some(Hit::LyricsClose) {
+        c.blit(b, 52, 42, 9, 9, W - 11, y0 + 3, None);
+    }
+    // El rótulo PLAYLIST tiene un fondo liso en el medio: se estira y encima va el título
+    let at = |x: i32, y: i32| b.px[(ty + y) as usize * b.w + x as usize];
+    let plain = |x: &i32| at(*x, 6) == at(*x, 2);
+    let (l, r) = match ((26..76).find(plain), (77..126).rev().find(plain)) {
+        (Some(l), Some(r)) => (l, r),
+        _ => (76, 76),
+    };
+    let ink = (l..=r).flat_map(|x| (4..12).map(move |y| at(x, y))).max_by_key(|p| (p >> 16 & 0xFF) + (p >> 8 & 0xFF) + (p & 0xFF));
+    let title = tr("CARÁTULA Y LETRA", "COVER & LYRICS");
+    let mid = title.chars().count() as i32 * 5 + 5;
+    let x0 = (W - mid) / 2;
+    c.blit(b, 26, ty, l - 26, LIST_TOP, x0 - (l - 26), y0, None);
+    for x in x0..x0 + mid {
+        c.blit(b, l, ty, 1, LIST_TOP, x, y0, None);
+    }
+    c.blit(b, r + 1, ty, 125 - r, LIST_TOP, x0 + mid, y0, None);
+    draw_ink(c, s, title, x0 + 3, y0 + 4, ink.unwrap_or(s.normal));
+
+    let bottom = end - LYRICS_BOTTOM;
+    for y in (y0 + LIST_TOP..bottom).step_by(29) {
+        let clip = Some((0, y0, W, bottom));
+        c.blit(b, 0, 42, LIST_LEFT, 29, 0, y, clip);
+        c.blit(b, 31, 42, LIST_RIGHT, 29, W - LIST_RIGHT, y, clip);
+    }
+    for x in (LIST_LEFT..W - LIST_RIGHT).step_by(25) {
+        c.blit(b, 179, LIST_BOTTOM - LYRICS_BOTTOM, 25, LYRICS_BOTTOM, x, bottom, Some((0, y0, W - LIST_RIGHT, end)));
+    }
+    c.blit(b, 0, 72 + LIST_BOTTOM - LYRICS_BOTTOM, 12, LYRICS_BOTTOM, 0, bottom, None);
+    c.blit(b, 256, 72 + LIST_BOTTOM - LYRICS_BOTTOM, 20, LYRICS_BOTTOM, W - 20, bottom, None);
+}
+
+/// Marco de las ventanas de Winamp 5: piezas de 25×20 arriba, lados de 11 y 8 px, 14 px abajo.
+fn draw_gen_frame(c: &mut Sheet, v: &Scene, y0: i32, g: &Gen, b: &Sheet) {
+    let title = tr("CARATULA Y LETRA", "COVER AND LYRICS");
+    let letter = |ch: char| ch.is_ascii_uppercase().then(|| g.letters[ch as usize - 'A' as usize]);
+    let tw = title.chars().map(|ch| letter(ch).map_or(3, |l| l.1) + 1).sum::<i32>() - 1;
+    let (ty, end) = (if v.focused { 0 } else { 21 }, y0 + PANEL);
+    let cw = tw + 6;
+    let cx = (W - cw) / 2;
+    for (sx, from, to) in [(104, 25, cx - 25), (104, cx + cw + 25, W - 25), (52, cx, cx + cw)] {
+        for x in (from..to).step_by(25) {
+            c.blit(b, sx, ty, 25, 20, x, y0, Some((from, y0, to, end)));
+        }
+    }
+    for (sx, x) in [(26, cx - 25), (78, cx + cw), (0, 0), (130, W - 25)] {
+        c.blit(b, sx, ty, 25, 20, x, y0, None);
+    }
+    if v.pressed == Some(Hit::LyricsClose) {
+        c.blit(b, 148, 42, 9, 9, W - 11, y0 + 3, None);
+    }
+    let ly = if v.focused || (b.h as i32) < GEN_LETTERS + 15 { GEN_LETTERS } else { GEN_LETTERS + 8 };
+    let mut x = cx + 3;
+    for ch in title.chars() {
+        if let Some((sx, w)) = letter(ch) {
+            c.blit(b, sx, ly, w, 7, x, y0 + 4, None);
+            x += w + 1;
+        } else {
+            x += 4;
+        }
+    }
+    let side = end - LYRICS_BOTTOM - 24;
+    for y in (y0 + 20..side).step_by(29) {
+        c.blit(b, 127, 42, GEN_LEFT, 29, 0, y, Some((0, y0, W, side)));
+        c.blit(b, 139, 42, GEN_RIGHT, 29, W - GEN_RIGHT, y, Some((0, y0, W, side)));
+    }
+    c.blit(b, 158, 42, GEN_LEFT, 24, 0, side, None);
+    c.blit(b, 170, 42, GEN_RIGHT, 24, W - GEN_RIGHT, side, None);
+    let bottom = end - LYRICS_BOTTOM;
+    c.blit(b, 127, 72, 25, LYRICS_BOTTOM, 125, bottom, None);
+    c.blit(b, 0, 42, 125, LYRICS_BOTTOM, 0, bottom, None);
+    c.blit(b, 0, 57, 125, LYRICS_BOTTOM, W - 125, bottom, None);
+}
+
 fn draw_list(c: &mut Sheet, v: &Scene, y0: i32, h: i32) {
     let Some(b) = v.skin.sheet_min("pledit", 280, 110) else { return };
     c.fill(0, y0, W, h + STRIP, v.skin.normal_bg);
@@ -344,6 +465,10 @@ pub fn hit(l: Layout, x: i32, y: i32) -> Option<Hit> {
     }
     if y < l.list_y() {
         let y = y - PANEL;
+        if l.middle == Middle::Lyrics {
+            let text = x >= LYRICS_X - 2 && x < W - LIST_RIGHT && (LYRICS_Y..LYRICS_Y + LYRICS_H).contains(&y);
+            return Some(if x >= W - 13 && y < 14 { Hit::LyricsClose } else if text { Hit::Lyrics } else { Hit::Drag });
+        }
         if (SLIDER_Y - 3..SLIDER_Y + SLIDER_H + 3).contains(&y) {
             if (PREAMP_X - 2..PREAMP_X + 16).contains(&x) {
                 return Some(Hit::Slider(None));
@@ -421,7 +546,7 @@ mod tests {
 
     #[test]
     fn zones() {
-        let l = Layout { eq: true, list: Some(232) };
+        let l = Layout { middle: Middle::Eq, list: Some(232) };
         assert_eq!(l.height(), 464 + STRIP);
         assert_eq!(hit(l, 45, 95), Some(Hit::Play));
         assert_eq!(hit(l, 85, 116 + 60), Some(Hit::Slider(Some(0))));
@@ -430,7 +555,9 @@ mod tests {
         assert_eq!(hit(l, 270, 460), Some(Hit::Resize));
         assert_eq!(hit(l, 270, 464), Some(Hit::Strip));
         assert_eq!(hit(l, 270, 480), None);
-        assert_eq!(hit(Layout { eq: false, list: None }, 100, 116), None);
+        assert_eq!(hit(Layout { middle: Middle::None, list: None }, 100, 116), None);
+        let l = Layout { middle: Middle::Lyrics, list: None };
+        assert_eq!([(150, 116 + 60), (50, 116 + 60), (270, 116 + 5)].map(|p| hit(l, p.0, p.1)), [Some(Hit::Lyrics), Some(Hit::Drag), Some(Hit::LyricsClose)]);
     }
 
     #[test]

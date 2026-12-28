@@ -4,14 +4,16 @@ use crate::audio::{Audio, Event};
 use crate::browse::{self, count, Group, Page, Row, View};
 use crate::eq::{EqSettings, BANDS, FREQS, PRESETS};
 use crate::library::{Ids, Kind, Library, Personal};
+use crate::lyrics::{self, Found};
 use crate::media::{self, Media};
+use crate::panel::Panel;
 use crate::queue::{norm, Item, Queue, Rng, Sort};
 use crate::skin::{Sheet, Skin, BUNDLED};
 use crate::store::{self, Settings};
 use crate::tags::{self, Tags};
 use crate::text::{blend, Target, Text};
 use crate::tr;
-use crate::view::{self, Hit, Layout, Mode, Scene, PANEL, STRIP, W};
+use crate::view::{self, Hit, Layout, Middle, Mode, Scene, PANEL, STRIP, W};
 use crate::vis::{self, Vis};
 use crate::win::{popup, Menu};
 use std::collections::HashSet;
@@ -47,6 +49,8 @@ pub enum Msg {
     /// None = sin cambios, o la carpeta no está disponible
     Scanned(Option<Box<Library>>),
     Key(media::Key),
+    /// Letra y carátula de la canción con este uid
+    Found(u64, Box<Found>),
 }
 
 /// Lo que hay en la franja de abajo.
@@ -89,6 +93,7 @@ enum Cmd {
     Reveal(PathBuf),
     PickRoot,
     Rescan,
+    Lyrics,
     View(View),
     PlayTracks { ids: Ids, start: usize, shuffle: bool },
     Enqueue { ids: Ids, next: bool },
@@ -157,6 +162,10 @@ pub struct App {
     away: bool,
     media: Option<Media>,
     media_seen: Option<(u64, Mode, u64)>,
+
+    panel: Panel,
+    finder: Sender<(u64, PathBuf)>,
+    drawn_at: Instant,
 }
 
 impl App {
@@ -175,6 +184,9 @@ impl App {
         let now = Instant::now();
         let mut app = App {
             scan: start_scanner(proxy.clone()),
+            finder: start_finder(proxy.clone()),
+            panel: Panel::default(),
+            drawn_at: now,
             proxy,
             args,
             window: None,
@@ -417,6 +429,7 @@ impl App {
     fn use_skin(&mut self, name: String) {
         if let Some(s) = self.find_skin(&name) {
             self.skin = s;
+            self.panel.touch();
             self.set.skin = name;
             self.rows_dirty = true;
         }
@@ -471,6 +484,7 @@ impl App {
             Menu::Item(tr("Carpeta de música…", "Music folder…").into(), Cmd::PickRoot),
             Menu::Item(tr("Actualizar biblioteca", "Update library").into(), Cmd::Rescan),
             Menu::Sep,
+            Menu::Check(tr("Carátula y letra\tK", "Cover and lyrics\tK").into(), self.layout().middle == Middle::Lyrics, Cmd::Lyrics),
             Menu::Sub("Skins".into(), sk),
             Menu::Sub(tr("Tamaño", "Size").into(), sizes),
             Menu::Check(tr("Siempre visible", "Always on top").into(), self.set.on_top, Cmd::OnTop),
@@ -813,6 +827,7 @@ impl App {
             }
             Cmd::PickRoot => self.dialog(|d| Some(Msg::Root(d.pick_folder()?))),
             Cmd::Rescan => self.scan(None),
+            Cmd::Lyrics => self.toggle_lyrics(),
             Cmd::View(v) => self.show(v),
             Cmd::PlayTracks { ids, start, shuffle } => self.play_tracks(ids, start, shuffle),
             Cmd::Enqueue { ids, next } => {
@@ -850,7 +865,36 @@ impl App {
     // ------------------------------------------------------------ ventana
 
     fn layout(&self) -> Layout {
-        Layout { eq: self.set.show_eq, list: self.set.show_list.then_some(self.set.list_h) }
+        let middle = match () {
+            _ if self.set.show_eq => Middle::Eq,
+            _ if self.set.show_lyrics => Middle::Lyrics,
+            _ => Middle::None,
+        };
+        Layout { middle, list: self.set.show_list.then_some(self.set.list_h) }
+    }
+
+    fn toggle_lyrics(&mut self) {
+        self.set.show_lyrics = self.layout().middle != Middle::Lyrics;
+        self.set.show_eq = false;
+        self.resize();
+    }
+
+    /// Pide la letra si cambió la canción y mueve la que hay. Devuelve si hay que dibujarla y si sigue en movimiento.
+    fn update_panel(&mut self) -> (bool, bool) {
+        let dt = std::mem::replace(&mut self.drawn_at, Instant::now()).elapsed().as_secs_f32();
+        if self.layout().middle != Middle::Lyrics {
+            return (false, false);
+        }
+        let it = self.queue.current();
+        if self.panel.song != it.map(|i| i.uid) {
+            self.panel.set_song(it.map(|i| i.uid));
+            if let Some(i) = it {
+                let _ = self.finder.send((i.uid, i.path.clone()));
+            }
+        }
+        self.panel.set_names(it.map_or("DurAmp", |i| &i.title), it.map_or("", |i| &i.artist));
+        let pos = (self.mode != Mode::Stop).then(|| self.audio.position_ms());
+        self.panel.tick(&mut self.text, self.scale, view::lyrics_w(&self.skin), pos, dt.min(0.1))
     }
 
     fn max_scale(&self) -> u32 {
@@ -976,6 +1020,7 @@ impl App {
         let rate = if self.mode == Mode::Play && vis_mode != vis::Mode::Off { self.audio.read_tap(&mut samples) } else { None };
         let shown = self.vis.update(vis_mode, rate.map(|_| &samples), rate.unwrap_or(44100), &self.skin.vis_colors);
 
+        let (lyrics_dirty, lyrics_moving) = self.update_panel();
         let layout = self.layout();
         let title = self.title();
         let max = self.max_scroll();
@@ -1014,12 +1059,19 @@ impl App {
             let mut diff = (0..c.h).filter(|y| c.px[y * c.w..(y + 1) * c.w] != old.px[y * c.w..(y + 1) * c.w]);
             diff.next().map(|a| (a, diff.next_back().unwrap_or(a) + 1))
         };
+        // La letra va encima del lienzo: si se mueve o se toca su zona, se pinta entera
+        let p = (PANEL as usize, 2 * PANEL as usize);
+        let changed = match changed {
+            None if lyrics_dirty => Some(p),
+            Some(r) if lyrics_dirty || layout.middle == Middle::Lyrics && r.0 < p.1 && r.1 > p.0 => Some((r.0.min(p.0), r.1.max(p.1))),
+            r => r,
+        };
         if let Some(range) = changed {
             self.canvas = c;
             self.rows_dirty = false;
             self.present(range);
         }
-        shown || self.mode == Mode::Play && vis_mode != vis::Mode::Off
+        shown || lyrics_moving || self.mode == Mode::Play && vis_mode != vis::Mode::Off
     }
 
     /// Pinta en la ventana las filas `range` del lienzo.
@@ -1061,6 +1113,10 @@ impl App {
                     o.fill(*c);
                 }
             }
+        }
+        if self.layout().middle == Middle::Lyrics && y0 <= PANEL as usize * s && y1 > PANEL as usize * s {
+            let mut t = Target { px: out, w, clip: (0, y0 as i32, w as i32, y1 as i32) };
+            self.panel.draw(&mut t, &mut self.text, &self.skin, PANEL);
         }
         let Some(r) = self.layout().rows().filter(|_| (y0, y1) == (0, h)) else { return };
         let k = self.scale;
@@ -1238,6 +1294,13 @@ impl App {
                 self.set_slider(b, 0.0);
                 return;
             }
+            // Sin tiempos no hay a dónde saltar: mueve la ventana, como el resto del panel
+            Hit::Lyrics if !self.panel.synced() => {
+                if let Some(w) = &self.window {
+                    let _ = w.drag_window();
+                }
+                return;
+            }
             Hit::Strip => {
                 self.press_strip();
                 return;
@@ -1406,6 +1469,13 @@ impl App {
                 self.set.show_eq = !self.set.show_eq;
                 self.resize();
             }
+            Hit::LyricsClose => self.toggle_lyrics(),
+            Hit::Lyrics => {
+                if let (Some(ms), true) = (self.panel.time_at(self.mouse.1 - PANEL as f32), self.mode != Mode::Stop) {
+                    self.panel.follow();
+                    self.seek_to(ms);
+                }
+            }
             Hit::Pl | Hit::PlClose => {
                 self.set.show_list = !self.set.show_list;
                 self.resize();
@@ -1566,6 +1636,7 @@ impl App {
                 ("b", _) => self.act(Hit::Next),
                 ("s", _) => self.act(Hit::Shuffle),
                 ("r", _) => self.act(Hit::Repeat),
+                ("k", _) => self.toggle_lyrics(),
                 ("l", _) => self.run(if shift { Cmd::OpenFolder(Add::Play) } else { Cmd::OpenFiles(Add::Play) }),
                 _ => {}
             },
@@ -1622,6 +1693,22 @@ fn balance_text(b: f32) -> String {
 fn clock(ms: u64) -> String {
     let s = ms / 1000;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Hilo que busca la letra y la carátula; si las canciones pasan rápido, solo las de la última.
+fn start_finder(proxy: EventLoopProxy<Msg>) -> Sender<(u64, PathBuf)> {
+    let (tx, rx) = channel::<(u64, PathBuf)>();
+    std::thread::spawn(move || {
+        while let Ok(first) = rx.recv() {
+            let (uid, p) = rx.try_iter().last().unwrap_or(first);
+            // Un archivo dañado puede hacer fallar al lector: que no se lleve el hilo
+            let found = std::panic::catch_unwind(|| lyrics::load(&p)).unwrap_or_default();
+            if proxy.send_event(Msg::Found(uid, Box::new(found))).is_err() {
+                return;
+            }
+        }
+    });
+    tx
 }
 
 /// Hilo que lee las etiquetas de lo que se añade, por tandas.
@@ -1768,6 +1855,11 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Scanned(l) => self.scanned(l),
             Msg::Key(k) => self.media_key(k),
+            Msg::Found(uid, f) => {
+                if self.panel.song == Some(uid) {
+                    self.panel.set_found(*f);
+                }
+            }
         }
     }
 
@@ -1821,6 +1913,8 @@ impl ApplicationHandler<Msg> for App {
                 };
                 if self.mouse.1 < PANEL as f32 {
                     self.set_volume(self.set.volume + d * 0.04);
+                } else if self.layout().middle == Middle::Lyrics && self.mouse.1 < 2.0 * PANEL as f32 {
+                    self.panel.wheel(-d * 2.0);
                 } else {
                     self.scroll_by((-d * 3.0).round() as i32);
                 }

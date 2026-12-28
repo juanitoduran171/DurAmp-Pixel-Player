@@ -29,13 +29,21 @@ Pruebas: `cargo test`. Con música propia: `$env:DURAMP_MUSIC="C:\Musica"; cargo
 | `S` / `R` | Aleatorio / repetir |
 | `L` / `Mayús`+`L` | Abrir archivos / carpeta |
 | `Entre`, `Supr`, `Ctrl`+`A` | Reproducir, quitar, seleccionar todo |
-
+| `K` | Mostrar u ocultar la carátula y la letra |
 | `Ctrl`+`F` | Buscar en la biblioteca |
 | `Retroceso`, `Esc` | Salir del artista, álbum o carpeta abierto |
 
 También funcionan las teclas multimedia, los botones de los audífonos y el panel de reproducción de Windows.
 
 Doble clic en el balance o en una banda del EQ la devuelve al centro. La esquina inferior derecha cambia el alto de la lista.
+
+## Letras y carátula
+
+La letra se toma de un `.lrc` con el mismo nombre que la canción o, si no hay, de sus etiquetas. Si trae tiempos, la línea
+que suena se resalta; un clic en una línea salta a ella y la rueda desplaza la letra. La carátula sale del archivo o de
+`cover`, `folder`, `front`, `album` o `albumart` (`.jpg` o `.png`) en su carpeta. No se busca nada en internet.
+
+El ecualizador ocupa el mismo lugar: el botón EQ cambia entre los dos.
 
 ## Código
 
@@ -48,6 +56,7 @@ Doble clic en el balance o en una banda del EQ la devuelve al centro. La esquina
 | `eq.rs` / `vis.rs` | Ecualizador / visualizador | `EqProcessor` / `Vis`, `VisTap` |
 | `queue.rs` | Lista, aleatorio y repetición | Media3 |
 | `library.rs` / `browse.rs` | Índice de música, favoritos e historial / contenido de cada pestaña | `Library` / `MainActivity` |
+| `lyrics.rs` / `panel.rs` | Lectura de letra y carátula / su panel | `Lyrics` / `LyricsView` |
 | `media.rs` | Teclas multimedia y panel de Windows | Media3 |
 | `tags.rs`, `text.rs`, `store.rs`, `win.rs` | Etiquetas, texto, ajustes y menús de Windows | |
 
@@ -57,4 +66,4 @@ Los ajustes, la lista, el índice, los favoritos y los skins importados se guard
 
 ## Pendiente
 
-Letras y carátula, repetición A-B, analizador Seven Phases, instancia única, asociación de archivos e instalador.
+Repetición A-B, analizador Seven Phases, instancia única, asociación de archivos e instalador.

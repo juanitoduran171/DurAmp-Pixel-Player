@@ -14,7 +14,7 @@ cpal = "0.15"
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "aac", "isomp4", "flac", "ogg", "vorbis", "wav", "pcm", "adpcm"] }
 symphonia-adapter-libopus = "0.2"
 lofty = "0.22"
-image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "png", "jpeg"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 ab_glyph = "0.2"
 rfd = "0.15"
