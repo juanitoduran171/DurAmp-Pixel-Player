@@ -38,7 +38,8 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const MIN_LIST: i32 = 116;
 /// Al abrir varias canciones, Windows abre un DurAmp por cada una: se juntan en una sola lista
 const GATHER: Duration = Duration::from_millis(250);
-const STRAGGLER: Duration = Duration::from_secs(2);
+/// Si alguna llega tarde, va a la misma lista. Es menos de lo que se tarda en abrir otra canción a mano: esa suena directo
+const STRAGGLER: Duration = Duration::from_millis(600);
 /// Mantener presionado el visualizador abre el analizador, como en Android
 const LONG_PRESS: Duration = Duration::from_millis(600);
 /// Al volver a la ventana se revisa la carpeta de música, si pasó este tiempo desde la última vez
@@ -47,8 +48,8 @@ const RESCAN: Duration = Duration::from_secs(60);
 /// Lo que llega desde otros hilos.
 pub enum Msg {
     Files { paths: Vec<PathBuf>, how: Add },
-    /// Se abrió DurAmp otra vez, con estos archivos
-    Open(Vec<PathBuf>),
+    /// Se abrió DurAmp otra vez, con estos archivos y en este momento
+    Open(Vec<PathBuf>, Instant),
     Tags(Vec<(u64, Option<Tags>)>),
     Skin(PathBuf),
     /// Eligió esta carpeta de música
@@ -125,7 +126,9 @@ pub struct App {
     /// Archivos con los que se abrió, todavía llegando
     incoming: Vec<PathBuf>,
     incoming_at: Instant,
-    opened_at: Option<Instant>,
+    /// Cuándo llegó el último, y si sigue a los que ya se abrieron
+    arrived: Option<Instant>,
+    late: bool,
     window: Option<Rc<Window>>,
     surface: Option<Surface>,
     set: Settings,
@@ -219,9 +222,10 @@ impl App {
             pressed_at: now,
             mouse_inside: false,
             proxy,
+            arrived: (!args.is_empty()).then_some(now),
             incoming: args,
             incoming_at: now,
-            opened_at: None,
+            late: false,
             window: None,
             surface: None,
             scale: 2,
@@ -465,9 +469,7 @@ impl App {
             return;
         }
         let paths = std::mem::take(&mut self.incoming);
-        let more = self.opened_at.is_some_and(|t| t.elapsed() < STRAGGLER);
-        self.opened_at = Some(Instant::now());
-        self.open_paths(paths, if more { Add::Append } else { Add::Play });
+        self.open_paths(paths, if self.late { Add::Append } else { Add::Play });
     }
 
     fn remove(&mut self, keep: impl Fn(&Item) -> bool) {
@@ -2062,13 +2064,22 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Scanned(l) => self.scanned(l),
             Msg::Key(k) => self.media_key(k),
-            Msg::Open(paths) => {
+            Msg::Open(paths, at) => {
                 if let Some(w) = &self.window {
                     w.set_minimized(false);
                     w.focus_window();
                 }
                 if !paths.is_empty() {
                     let several = !self.incoming.is_empty();
+                    let together = self.arrived.is_some_and(|a| at.saturating_duration_since(a) < STRAGGLER);
+                    self.arrived = Some(at);
+                    if !together {
+                        // Es otra apertura: reemplaza a la anterior aunque no haya llegado a sonar
+                        self.incoming.clear();
+                        self.late = false;
+                    } else if !several {
+                        self.late = true;
+                    }
                     self.incoming.extend(paths);
                     if several {
                         // Llegan en cualquier orden

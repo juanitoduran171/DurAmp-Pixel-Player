@@ -43,7 +43,7 @@ fn main() {
     let ev = winit::event_loop::EventLoop::with_user_event().build().expect("ventana");
     if let Some(l) = listener {
         let proxy = ev.create_proxy();
-        l.listen(move |files| drop(proxy.send_event(app::Msg::Open(files))));
+        l.listen(move |files| drop(proxy.send_event(app::Msg::Open(files, std::time::Instant::now()))));
     }
     let mut app = app::App::new(ev.create_proxy(), files);
     ev.run_app(&mut app).expect("ventana");
