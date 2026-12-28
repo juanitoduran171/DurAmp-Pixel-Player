@@ -45,7 +45,7 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bits).
 
-**Descargar:** [instalador](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-setup.exe) (4 MB) o [versión portable](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-portable.zip) (3 MB). Mira las [notas de la versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.0).
+**Descargar:** [instalador](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.1/DurAmp-0.1.1-setup.exe) (4 MB) o [versión portable](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.1/DurAmp-0.1.1-portable.zip) (3 MB). Mira las [notas de la versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.1).
 
 <sub>Los archivos no tienen firma digital, así que Windows puede mostrar "Windows protegió su PC". Para continuar, elige "Más información" y luego "Ejecutar de todas formas".</sub>
 
