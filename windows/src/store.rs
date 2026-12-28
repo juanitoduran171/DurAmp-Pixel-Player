@@ -2,7 +2,7 @@
 
 use crate::queue::Item;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -22,6 +22,8 @@ pub struct Settings {
     pub show_eq: bool,
     pub show_list: bool,
     pub list_h: i32,
+    /// Pestaña abierta
+    pub tab: u8,
     pub on_top: bool,
     pub window: Option<(i32, i32)>,
     pub current: Option<usize>,
@@ -45,6 +47,7 @@ impl Default for Settings {
             show_eq: false,
             show_list: true,
             list_h: 232,
+            tab: 0,
             on_top: false,
             window: None,
             current: None,
@@ -65,29 +68,29 @@ pub fn skins_dir() -> PathBuf {
     dir().join("skins")
 }
 
-fn read<T: DeserializeOwned>(p: &Path) -> Option<T> {
-    serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+pub fn read<T: DeserializeOwned>(name: &str) -> Option<T> {
+    serde_json::from_slice(&std::fs::read(dir().join(name)).ok()?).ok()
 }
 
 /// Escribe aparte y reemplaza: un corte de luz no deja el archivo a medias.
-fn write<T: Serialize + ?Sized>(p: &Path, v: &T) {
+pub fn write<T: Serialize + ?Sized>(name: &str, v: &T) {
+    let p = dir().join(name);
     let Ok(data) = serde_json::to_vec(v) else { return };
     let tmp = p.with_extension("tmp");
     let _ = std::fs::create_dir_all(dir());
     if std::fs::write(&tmp, data).is_ok() {
-        let _ = std::fs::rename(&tmp, p);
+        let _ = std::fs::rename(&tmp, &p);
     }
 }
 
 pub fn load() -> (Settings, Vec<Item>) {
-    let d = dir();
-    (read(&d.join("settings.json")).unwrap_or_default(), read(&d.join("playlist.json")).unwrap_or_default())
+    (read("settings.json").unwrap_or_default(), read("playlist.json").unwrap_or_default())
 }
 
 pub fn save_settings(s: &Settings) {
-    write(&dir().join("settings.json"), s);
+    write("settings.json", s);
 }
 
 pub fn save_playlist(items: &[Item]) {
-    write(&dir().join("playlist.json"), items);
+    write("playlist.json", items);
 }

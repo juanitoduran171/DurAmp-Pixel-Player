@@ -1,14 +1,17 @@
 //! La ventana: une la lista, el audio y el dibujo, y atiende ratón, teclado y menús.
 
 use crate::audio::{Audio, Event};
+use crate::browse::{self, count, Group, Page, Row, View};
 use crate::eq::{EqSettings, BANDS, FREQS, PRESETS};
-use crate::queue::{Item, Queue, Sort};
+use crate::library::{Ids, Kind, Library, Personal};
+use crate::media::{self, Media};
+use crate::queue::{norm, Item, Queue, Rng, Sort};
 use crate::skin::{Sheet, Skin, BUNDLED};
 use crate::store::{self, Settings};
 use crate::tags::{self, Tags};
 use crate::text::{blend, Target, Text};
 use crate::tr;
-use crate::view::{self, Hit, Layout, Mode, Scene, PANEL, W};
+use crate::view::{self, Hit, Layout, Mode, Scene, PANEL, STRIP, W};
 use crate::vis::{self, Vis};
 use crate::win::{popup, Menu};
 use std::collections::HashSet;
@@ -16,7 +19,7 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -29,12 +32,29 @@ use winit::window::{Icon, Window, WindowId, WindowLevel};
 const ROW: i32 = 14; // alto de cada fila, en px del skin
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const MIN_LIST: i32 = 116;
+/// Al volver a la ventana se revisa la carpeta de música, si pasó este tiempo desde la última vez
+const RESCAN: Duration = Duration::from_secs(60);
 
 /// Lo que llega desde otros hilos.
 pub enum Msg {
     Files { paths: Vec<PathBuf>, how: Add },
     Tags(Vec<(u64, Option<Tags>)>),
     Skin(PathBuf),
+    /// Eligió esta carpeta de música
+    Root(PathBuf),
+    /// Archivos leídos y total
+    Scanning(usize, usize),
+    /// None = sin cambios, o la carpeta no está disponible
+    Scanned(Option<Box<Library>>),
+    Key(media::Key),
+}
+
+/// Lo que hay en la franja de abajo.
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Heart,
+    View(View),
+    More,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,7 +86,15 @@ enum Cmd {
     Preset(usize),
     PlayRow(usize),
     PlayNext,
-    Reveal(usize),
+    Reveal(PathBuf),
+    PickRoot,
+    Rescan,
+    View(View),
+    PlayTracks { ids: Ids, start: usize, shuffle: bool },
+    Enqueue { ids: Ids, next: bool },
+    Favorite(PathBuf),
+    /// Abre este artista en su pestaña
+    Artist(String),
 }
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
@@ -109,6 +137,26 @@ pub struct App {
     anchor: usize,
     dropped: Vec<PathBuf>,
     exit: bool,
+
+    lib: Arc<Library>,
+    me: Personal,
+    view: View,
+    group: Option<Group>,
+    group_scroll: usize,
+    query: String,
+    page: Page,
+    /// Filas seleccionadas de `page`
+    marked: HashSet<usize>,
+    /// Zonas de la franja de pestañas, en px de la ventana
+    strip: Vec<(i32, i32, Tab)>,
+    scanning: Option<(usize, usize)>,
+    next_root: Option<PathBuf>,
+    scanned_at: Instant,
+    navigated: Instant,
+    /// Movió la lista a mano y dejó la canción actual fuera de la vista: no se le mueve
+    away: bool,
+    media: Option<Media>,
+    media_seen: Option<(u64, Mode, u64)>,
 }
 
 impl App {
@@ -160,6 +208,22 @@ impl App {
             anchor: 0,
             dropped: Vec::new(),
             exit: false,
+            lib: Arc::new(Library::load()),
+            me: Personal::load(),
+            view: View::from_index(set.tab),
+            group: None,
+            group_scroll: 0,
+            query: String::new(),
+            page: Page::default(),
+            marked: HashSet::new(),
+            strip: Vec::new(),
+            scanning: None,
+            next_root: None,
+            scanned_at: now,
+            navigated: now - DOUBLE_CLICK,
+            away: false,
+            media: None,
+            media_seen: None,
             set,
         };
         app.set.volume = app.set.volume.clamp(0.0, 1.0);
@@ -171,6 +235,7 @@ impl App {
         app.add_items(items, false);
         app.queue.cur = app.set.current.filter(|&c| c < app.queue.items.len());
         app.queue.set_shuffle(app.set.shuffle);
+        app.rebuild();
         app
     }
 
@@ -180,6 +245,9 @@ impl App {
         self.queue.cur = Some(i);
         let it = &self.queue.items[i];
         self.audio.load(it.uid, &it.path, at_ms);
+        if playing {
+            self.me.played(&it.path);
+        }
         self.audio.set_playing(playing);
         self.mode = if playing { Mode::Play } else { Mode::Pause };
         self.marquee = 0;
@@ -190,6 +258,7 @@ impl App {
     /// El usuario eligió esta fila.
     fn choose(&mut self, i: usize) {
         self.queue.items[i].failed = false;
+        self.away = false;
         self.queue.select(i);
         self.play_at(i, 0, true);
     }
@@ -234,6 +303,7 @@ impl App {
         if let (Some(i), true) = (self.queue.cur, self.mode != Mode::Stop) {
             let it = &self.queue.items[i];
             self.audio.load(it.uid, &it.path, ms.min(self.duration().saturating_sub(200)));
+            self.media_seen = None; // que Windows muestre la posición nueva
         }
     }
 
@@ -247,6 +317,7 @@ impl App {
                 Event::Started(id) => match self.queue.index_of(id) {
                     Some(i) if !self.queue.items[i].failed => {
                         self.queue.cur = Some(i);
+                        self.me.played(&self.queue.items[i].path);
                         self.marquee = 0;
                         self.follow();
                         self.queue_changed();
@@ -397,6 +468,9 @@ impl App {
             Menu::Item(tr("Abrir archivos…\tL", "Open files…\tL").into(), Cmd::OpenFiles(Add::Play)),
             Menu::Item(tr("Abrir carpeta…\tMayús+L", "Open folder…\tShift+L").into(), Cmd::OpenFolder(Add::Play)),
             Menu::Sep,
+            Menu::Item(tr("Carpeta de música…", "Music folder…").into(), Cmd::PickRoot),
+            Menu::Item(tr("Actualizar biblioteca", "Update library").into(), Cmd::Rescan),
+            Menu::Sep,
             Menu::Sub("Skins".into(), sk),
             Menu::Sub(tr("Tamaño", "Size").into(), sizes),
             Menu::Check(tr("Siempre visible", "Always on top").into(), self.set.on_top, Cmd::OnTop),
@@ -407,13 +481,248 @@ impl App {
     }
 
     fn row_menu(&mut self, i: usize) {
-        self.menu(vec![
+        let it = &self.queue.items[i];
+        let mut m = vec![
             Menu::Item(tr("Reproducir", "Play").into(), Cmd::PlayRow(i)),
             Menu::Item(tr("Reproducir a continuación", "Play next").into(), Cmd::PlayNext),
             Menu::Item(tr("Quitar de la lista\tSupr", "Remove from the list\tDel").into(), Cmd::RemoveSelected),
             Menu::Sep,
-            Menu::Item(tr("Mostrar en la carpeta", "Show in folder").into(), Cmd::Reveal(i)),
-        ]);
+        ];
+        m.extend(self.song_menu(it.path.clone(), &it.artist));
+        self.menu(m);
+    }
+
+    /// Lo que se puede hacer con una canción, esté en la lista o en la biblioteca.
+    fn song_menu(&self, path: PathBuf, artist: &str) -> Vec<Menu<Cmd>> {
+        let fav = if self.me.is_favorite(&path) { tr("Quitar de favoritos", "Remove from favorites") } else { tr("Agregar a favoritos", "Add to favorites") };
+        let mut m = vec![Menu::Item(fav.into(), Cmd::Favorite(path.clone()))];
+        if !artist.is_empty() && self.lib.find(&path).is_some() {
+            m.push(Menu::Item(format!("{} {artist}", tr("Más de", "More from")), Cmd::Artist(artist.into())));
+        }
+        m.push(Menu::Item(tr("Mostrar en la carpeta", "Show in folder").into(), Cmd::Reveal(path)));
+        m
+    }
+
+    fn library_menu(&mut self, i: usize) {
+        let ids = self.marked_tracks();
+        if ids.is_empty() {
+            return;
+        }
+        let mut m = vec![
+            Menu::Item(tr("Reproducir", "Play").into(), Cmd::PlayTracks { ids: ids.clone(), start: 0, shuffle: false }),
+            Menu::Item(tr("Aleatorio", "Shuffle").into(), Cmd::PlayTracks { ids: ids.clone(), start: Rng::default().below(ids.len()), shuffle: true }),
+            Menu::Item(tr("Reproducir a continuación", "Play next").into(), Cmd::Enqueue { ids: ids.clone(), next: true }),
+            Menu::Item(tr("Añadir a la lista", "Add to playlist").into(), Cmd::Enqueue { ids, next: false }),
+        ];
+        if let Row::Track(t) = self.page.rows[i] {
+            let t = &self.lib.tracks[t as usize];
+            m.push(Menu::Sep);
+            m.extend(self.song_menu(t.path.clone(), t.artist()));
+        }
+        self.menu(m);
+    }
+
+    // ------------------------------------------------------------ biblioteca
+
+    /// Abre una pestaña desde el principio.
+    fn show(&mut self, v: View) {
+        self.view = v;
+        self.away = false;
+        self.group = None;
+        self.scroll = 0;
+        self.anchor = 0;
+        self.navigated = Instant::now();
+        if v != View::Search {
+            self.set.tab = v as u8;
+        }
+        if !self.set.show_list {
+            self.set.show_list = true;
+            self.resize();
+        }
+        self.rebuild();
+        self.follow();
+    }
+
+    /// Vuelve a armar las filas de la biblioteca.
+    fn rebuild(&mut self) {
+        self.marked.clear();
+        self.page = match self.scanning {
+            _ if self.view == View::Queue => Page::default(),
+            Some((n, total)) if self.lib.tracks.is_empty() => {
+                Page { head: format!("{} {n}/{total}", tr("Leyendo la música…", "Reading your music…")), rows: vec![] }
+            }
+            _ => Page::build(&self.lib, &self.me, self.view, self.group.as_ref(), &self.query),
+        };
+        self.scroll = self.scroll.min(self.max_scroll());
+        self.rows_dirty = true;
+    }
+
+    fn open_group(&mut self, g: Group) {
+        self.group_scroll = self.scroll;
+        self.group = Some(g);
+        self.scroll = 0;
+        self.anchor = 0;
+        self.navigated = Instant::now();
+        self.rebuild();
+    }
+
+    fn close_group(&mut self) {
+        if self.group.take().is_some() {
+            self.navigated = Instant::now();
+            self.rebuild();
+            self.scroll = self.group_scroll.min(self.max_scroll());
+        }
+    }
+
+    fn set_query(&mut self, q: String) {
+        self.query = q;
+        self.group = None;
+        self.scroll = 0;
+        self.anchor = 0;
+        self.rebuild();
+    }
+
+    /// Canciones de las filas seleccionadas, en orden; un grupo cuenta por todas las suyas.
+    fn marked_tracks(&self) -> Ids {
+        let mut rows: Vec<usize> = self.marked.iter().copied().collect();
+        rows.sort();
+        let mut out = Ids::new();
+        for i in rows {
+            match self.page.rows.get(i) {
+                Some(Row::Track(t)) => out.push(*t),
+                Some(Row::Group { tracks, .. }) => out.extend(tracks),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Clic en una acción o un grupo; en una canción, doble clic o Entre.
+    fn activate(&mut self, i: usize) {
+        match self.page.rows.get(i).cloned() {
+            Some(Row::PlayAll) => self.play_tracks(self.page.tracks(), 0, false),
+            Some(Row::ShuffleAll) => {
+                let ids = self.page.tracks();
+                let start = Rng::default().below(ids.len());
+                self.play_tracks(ids, start, true);
+            }
+            Some(Row::PickFolder(_)) => self.run(Cmd::PickRoot),
+            Some(Row::Group { title, tracks, .. }) => self.open_group(Group { title, tracks }),
+            Some(Row::Track(_)) => {
+                let start = self.page.rows[..i].iter().filter(|r| matches!(r, Row::Track(_))).count();
+                self.play_tracks(self.page.tracks(), start, false);
+            }
+            _ => {}
+        }
+    }
+
+    /// Reemplaza la lista de reproducción por estas canciones.
+    fn play_tracks(&mut self, ids: Ids, start: usize, shuffle: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        let shuffle = shuffle || self.queue.shuffle();
+        self.away = false;
+        self.stop();
+        self.queue.clear();
+        self.selected.clear();
+        self.queue.set_shuffle(false);
+        self.add_items(ids.iter().map(|&i| self.lib.tracks[i as usize].item()).collect(), false);
+        self.queue.cur = Some(start);
+        self.queue.set_shuffle(shuffle); // con la elegida de primera
+        self.play_at(start, 0, true);
+        store::save_playlist(&self.queue.items);
+    }
+
+    fn scan(&mut self, root: Option<PathBuf>) {
+        let Some(root) = root.or_else(|| self.lib.root.clone()) else { return };
+        if self.scanning.is_some() {
+            self.next_root = Some(root);
+            return;
+        }
+        self.scanning = Some((0, 0));
+        let (old, proxy) = (self.lib.clone(), self.proxy.clone());
+        std::thread::spawn(move || {
+            let tell = Mutex::new(proxy.clone());
+            let r = Library::scan(&root, &old, |n, total| {
+                let _ = tell.lock().unwrap().send_event(Msg::Scanning(n, total));
+            });
+            let new = r.ok().flatten();
+            if let Some(l) = &new {
+                l.save();
+            }
+            let _ = proxy.send_event(Msg::Scanned(new.map(Box::new)));
+        });
+    }
+
+    fn scanned(&mut self, new: Option<Box<Library>>) {
+        self.scanning = None;
+        self.scanned_at = Instant::now();
+        if let Some(new) = new {
+            let new = Arc::new(*new);
+            // El grupo abierto se busca de nuevo: los índices cambiaron
+            if let Some(g) = self.group.take() {
+                let tracks = match self.view.kind() {
+                    Some(k) => new.groups(k).into_iter().find(|x| norm(&x.0) == norm(&g.title)).map_or(vec![], |x| x.1),
+                    None => new.resolve(g.tracks.iter().map(|&i| &self.lib.tracks[i as usize].path)),
+                };
+                self.group = (!tracks.is_empty()).then_some(Group { title: g.title, tracks });
+            }
+            if new.root != self.lib.root {
+                self.say(format!("{}: {}", tr("Biblioteca", "Library"), count(new.tracks.len())));
+            }
+            self.lib = new;
+        }
+        self.rebuild();
+        if let Some(r) = self.next_root.take() {
+            self.scan(Some(r));
+        }
+    }
+
+    fn heart(&mut self) {
+        match self.queue.current().map(|i| i.path.clone()) {
+            Some(p) => self.run(Cmd::Favorite(p)),
+            None => self.say(tr("No hay ninguna canción sonando", "No song is playing").into()),
+        }
+    }
+
+    fn press_strip(&mut self) {
+        let x = (self.mouse.0 * self.scale as f32) as i32;
+        let Some(&(.., t)) = self.strip.iter().find(|z| x >= z.0 && x < z.1) else { return };
+        match t {
+            Tab::Heart => self.heart(),
+            Tab::View(v) => self.show(v),
+            Tab::More => self.menu(browse::MORE.iter().map(|&v| Menu::Check(v.name().into(), v == self.view, Cmd::View(v))).collect()),
+        }
+    }
+
+    /// Cuenta a Windows qué suena, solo cuando cambia.
+    fn update_media(&mut self) {
+        let Some(it) = self.queue.current() else { return };
+        let now = (it.uid, self.mode, self.duration());
+        if self.media_seen == Some(now) {
+            return;
+        }
+        let at = self.audio.position_ms();
+        if let Some(m) = &mut self.media {
+            m.show(&it.title, &it.artist, now.2);
+            m.state((self.mode != Mode::Stop).then_some(self.mode == Mode::Play), at);
+        }
+        self.media_seen = Some(now);
+    }
+
+    fn media_key(&mut self, k: media::Key) {
+        match k {
+            media::Key::Play if self.mode != Mode::Play => self.act(Hit::Play),
+            media::Key::Pause if self.mode == Mode::Play => self.toggle_pause(),
+            media::Key::Toggle => self.act(if self.mode == Mode::Stop { Hit::Play } else { Hit::Pause }),
+            media::Key::Stop => self.stop(),
+            media::Key::Next => self.act(Hit::Next),
+            media::Key::Prev => self.act(Hit::Prev),
+            media::Key::SeekBy(d) => self.seek_by(d),
+            media::Key::SeekTo(p) => self.seek_to(p),
+            _ => {}
+        }
     }
 
     /// Los cuadros de diálogo van en otro hilo: la música y el visualizador no se detienen.
@@ -469,6 +778,7 @@ impl App {
             }
             Cmd::Clear => self.remove(|_| false),
             Cmd::ShowCurrent => {
+                self.show(View::Queue);
                 if let Some(c) = self.queue.cur {
                     self.scroll = c.saturating_sub(2).min(self.max_scroll());
                     self.rows_dirty = true;
@@ -476,10 +786,12 @@ impl App {
             }
             Cmd::SelectAll => {
                 self.selected = self.queue.items.iter().map(|i| i.uid).collect();
+                self.marked = (0..self.page.rows.len()).filter(|&i| matches!(self.page.rows[i], Row::Track(_))).collect();
                 self.rows_dirty = true;
             }
             Cmd::SelectNone => {
                 self.selected.clear();
+                self.marked.clear();
                 self.rows_dirty = true;
             }
             Cmd::Sort(by) => {
@@ -499,9 +811,37 @@ impl App {
                 let items: Vec<Item> = self.queue.items.iter().filter(|i| self.selected.contains(&i.uid)).cloned().collect();
                 self.add_items(items, true);
             }
-            Cmd::Reveal(i) => {
+            Cmd::PickRoot => self.dialog(|d| Some(Msg::Root(d.pick_folder()?))),
+            Cmd::Rescan => self.scan(None),
+            Cmd::View(v) => self.show(v),
+            Cmd::PlayTracks { ids, start, shuffle } => self.play_tracks(ids, start, shuffle),
+            Cmd::Enqueue { ids, next } => {
+                let items = ids.iter().map(|&i| self.lib.tracks[i as usize].item()).collect();
+                if self.queue.items.is_empty() {
+                    self.play_tracks(ids, 0, false);
+                } else {
+                    self.add_items(items, next);
+                    self.say(if next { tr("Sonará a continuación", "Playing next") } else { tr("Añadido a la lista", "Added to playlist") }.into());
+                }
+            }
+            Cmd::Favorite(p) => {
+                let on = self.me.toggle_favorite(&p);
+                self.say(if on { tr("Agregada a favoritos", "Added to favorites") } else { tr("Quitada de favoritos", "Removed from favorites") }.into());
+                if self.view == View::Favorites {
+                    self.rebuild();
+                }
+                self.rows_dirty = true;
+            }
+            Cmd::Artist(name) => {
+                self.show(View::Artists);
+                let g = self.lib.groups(Kind::Artist).into_iter().enumerate().find(|g| norm(&g.1 .0) == norm(&name));
+                if let Some((row, (title, tracks))) = g {
+                    self.reveal_row(row);
+                    self.open_group(Group { title, tracks });
+                }
+            }
+            Cmd::Reveal(p) => {
                 use std::os::windows::process::CommandExt;
-                let p = &self.queue.items[i].path;
                 let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", p.display())).spawn();
             }
         }
@@ -555,16 +895,25 @@ impl App {
     }
 
     fn visible_rows(&self) -> usize {
-        self.layout().rows().map_or(0, |r| ((r.3 - r.1) / ROW) as usize)
+        self.layout().rows().map_or(0, |r| ((r.3 - r.1 - self.header()) / ROW).max(0) as usize)
+    }
+
+    /// Alto del encabezado de la biblioteca; la lista de reproducción no lleva.
+    fn header(&self) -> i32 {
+        if self.view == View::Queue { 0 } else { ROW + 2 }
+    }
+
+    fn row_count(&self) -> usize {
+        if self.view == View::Queue { self.queue.items.len() } else { self.page.rows.len() }
     }
 
     fn max_scroll(&self) -> usize {
-        self.queue.items.len().saturating_sub(self.visible_rows())
+        self.row_count().saturating_sub(self.visible_rows())
     }
 
     /// Mantiene a la vista la canción que suena.
     fn follow(&mut self) {
-        if let Some(c) = self.queue.cur {
+        if let (Some(c), View::Queue, false) = (self.queue.cur, self.view, self.away) {
             self.reveal_row(c);
         }
     }
@@ -579,8 +928,14 @@ impl App {
         self.rows_dirty = true;
     }
 
+    fn check_away(&mut self) {
+        let shown = self.scroll..self.scroll + self.visible_rows();
+        self.away = self.view == View::Queue && self.queue.cur.is_some_and(|c| !shown.contains(&c));
+    }
+
     fn scroll_by(&mut self, d: i32) {
         self.scroll = self.scroll.saturating_add_signed(d as isize).min(self.max_scroll());
+        self.check_away();
         self.rows_dirty = true;
     }
 
@@ -677,7 +1032,8 @@ impl App {
                     let (w, h, k) = (size.width as usize, size.height as usize, self.scale as usize);
                     let list = self.layout().rows();
                     // Las filas de la lista llevan texto encima: si se tocan, se pinta todo
-                    let whole = buf.age() == 0 || list.is_some_and(|l| range.0 < l.3 as usize && range.1 > l.1 as usize);
+                    let whole = buf.age() == 0
+                        || list.is_some_and(|l| range.0 < l.3 as usize && range.1 > l.1 as usize || range.1 > l.3 as usize + view::LIST_BOTTOM as usize);
                     let (y0, y1) = if whole { (0, h) } else { ((range.0 * k).min(h), (range.1 * k).min(h)) };
                     self.compose(&mut buf, w, h, (y0, y1));
                     if let Some(height) = NonZeroU32::new((y1 - y0) as u32) {
@@ -712,36 +1068,136 @@ impl App {
         let mut t = Target { px: out, w, clip };
         let (size, pad) = (11.5 * k as f32, 3 * k);
         let skin = self.skin.clone();
-        if self.queue.items.is_empty() {
+        let dim = blend(skin.normal, skin.normal_bg, 100);
+        if self.view == View::Queue && self.queue.items.is_empty() {
             let msg = tr("Arrastra aquí tu música, o pulsa ADD", "Drop your music here, or press ADD");
             let x = clip.0 as f32 + ((clip.2 - clip.0) as f32 - self.text.width(msg, size)) / 2.0;
-            self.text.draw(&mut t, msg, x, (clip.1 + clip.3) / 2, size, blend(skin.normal, skin.normal_bg, 100));
-            return;
+            self.text.draw(&mut t, msg, x, (clip.1 + clip.3) / 2, size, dim);
         }
-        let rows = self.queue.items.iter().enumerate().skip(self.scroll).take(self.visible_rows() + 1);
-        for (n, (i, it)) in rows.enumerate() {
-            let y = clip.1 + n as i32 * ROW * k;
-            if self.selected.contains(&it.uid) {
-                for yy in y..(y + ROW * k).min(clip.3) {
-                    let a = yy as usize * w;
-                    t.px[a + clip.0 as usize..a + clip.2 as usize].fill(skin.selected_bg);
+        let x0 = (clip.0 + pad) as f32;
+        let x1 = (clip.2 - pad) as f32;
+        let baseline = (10.4 * k as f32).round() as i32;
+        if self.view != View::Queue {
+            let mut right = x1;
+            if self.view == View::Search && self.group.is_none() {
+                right -= self.text.width(&self.page.head, size);
+                let head = self.page.head.clone();
+                self.text.draw(&mut t, &head, right, clip.1 + baseline, size, dim);
+                let hint = if self.query.is_empty() { tr("Buscar…", "Search…") } else { "" };
+                self.text.draw(&mut t, hint, x0 + pad as f32, clip.1 + baseline, size, dim);
+                // Si no cabe, se ve el final, que es donde se escribe
+                let mut q = self.query.as_str();
+                while self.text.width(q, size) > right - x0 - 4.0 * pad as f32 {
+                    q = &q[q.chars().next().map_or(0, char::len_utf8)..];
                 }
+                self.text.draw(&mut t, q, x0, clip.1 + baseline, size, skin.current);
+                let caret = (x0 + self.text.width(q, size)).round() as i32 + k / 2;
+                fill(&mut t, (caret, clip.1 + 2 * k, caret + (k / 2).max(1), clip.1 + 12 * k), skin.current);
+            } else {
+                let head = self.text.fit(&self.page.head, size, right - x0);
+                self.text.draw(&mut t, &head, x0, clip.1 + baseline, size, skin.current);
             }
-            let mut color = if Some(i) == self.queue.cur { skin.current } else { skin.normal };
-            if it.failed {
-                color = blend(color, skin.normal_bg, 140);
+            let y = clip.1 + (ROW + 1) * k;
+            fill(&mut t, (clip.0, y - k / 2, clip.2, y), skin.selected_bg);
+        }
+        let top = clip.1 + self.header() * k;
+        let playing = self.queue.current().map(|i| (i.uid, i.path.clone()));
+        for i in self.scroll..self.row_count().min(self.scroll + self.visible_rows() + 1) {
+            let y = top + (i - self.scroll) as i32 * ROW * k;
+            let row = self.look(i, playing.as_ref());
+            if row.selected {
+                fill(&mut t, (clip.0, y, clip.2, y + ROW * k), skin.selected_bg);
             }
-            let base = y + (10.4 * k as f32).round() as i32;
-            let mut right = (clip.2 - pad) as f32;
-            if it.duration_ms > 0 {
-                let d = clock(it.duration_ms);
-                right -= self.text.width(&d, size);
-                self.text.draw(&mut t, &d, right, base, size, color);
+            let color = if row.strong { skin.current } else { skin.normal };
+            let color = if row.faded { blend(color, skin.normal_bg, 140) } else { color };
+            let base = y + baseline;
+            let mut right = x1;
+            if !row.right.is_empty() {
+                right -= self.text.width(&row.right, size);
+                self.text.draw(&mut t, &row.right, right, base, size, color);
                 right -= 2.0 * pad as f32;
             }
-            let x = (clip.0 + pad) as f32;
-            let label = self.text.fit(&format!("{}. {}", i + 1, it.label()), size, right - x);
-            self.text.draw(&mut t, &label, x, base, size, color);
+            let main = self.text.fit(&row.main, size, right - x0);
+            self.text.draw(&mut t, &main, x0, base, size, color);
+            let x = x0 + self.text.width(&main, size) + 2.0 * pad as f32;
+            if !row.detail.is_empty() && right - x > (20 * k) as f32 {
+                let d = self.text.fit(&row.detail, size, right - x);
+                self.text.draw(&mut t, &d, x, base, size, blend(color, skin.normal_bg, 100));
+            }
+        }
+        self.compose_strip(&mut t, h);
+    }
+
+    /// Texto y estado de la fila `i` de la pestaña abierta.
+    fn look(&self, i: usize, playing: Option<&(u64, PathBuf)>) -> Look {
+        let time = |ms| if ms > 0 { clock(ms) } else { String::new() };
+        if self.view == View::Queue {
+            let it = &self.queue.items[i];
+            return Look {
+                main: format!("{}. {}", i + 1, it.label()),
+                right: time(it.duration_ms),
+                strong: playing.is_some_and(|p| p.0 == it.uid),
+                selected: self.selected.contains(&it.uid),
+                faded: it.failed,
+                ..Look::default()
+            };
+        }
+        let mut l = Look { selected: self.marked.contains(&i), ..Look::default() };
+        match &self.page.rows[i] {
+            Row::PlayAll => (l.main, l.strong) = (tr("▶  Reproducir todo", "▶  Play all").into(), true),
+            Row::ShuffleAll => (l.main, l.strong) = (tr("🔀  Aleatorio", "🔀  Shuffle").into(), true),
+            Row::PickFolder(s) => (l.main, l.strong) = (s.to_string(), true),
+            Row::Note(s) => (l.main, l.faded) = (s.clone(), true),
+            Row::Section(s) => (l.main, l.strong) = (s.clone(), true),
+            Row::Group { title, detail, .. } => (l.main, l.right) = (title.clone(), format!("{detail}  ›")),
+            Row::Track(t) => {
+                let t = &self.lib.tracks[*t as usize];
+                l.main = t.title.clone();
+                l.detail = if self.view == View::Artists { t.album() } else { t.artist() }.to_string();
+                l.right = time(t.duration_ms);
+                l.strong = playing.is_some_and(|p| p.1 == t.path);
+            }
+        }
+        l
+    }
+
+    /// Corazón, búsqueda y pestañas, repartidos en el ancho de la ventana.
+    fn compose_strip(&mut self, t: &mut Target, h: usize) {
+        let Some(list) = self.set.show_list.then_some(self.layout().list_y() + self.set.list_h) else { return };
+        let k = self.scale;
+        let (y0, y1) = ((list * k).min(h as i32), ((list + STRIP) * k).min(h as i32));
+        t.clip = (0, y0, t.w as i32, y1);
+        let fav = self.queue.current().is_some_and(|i| self.me.is_favorite(&i.path));
+        let more = if browse::MORE.contains(&self.view) { self.view.name() } else { tr("Más", "More") };
+        let mut tabs = vec![(Tab::Heart, if fav { "♥" } else { "♡" }.to_string()), (Tab::View(View::Search), "🔍".into())];
+        tabs.extend(browse::TABS.iter().map(|&v| (Tab::View(v), v.name().to_string())));
+        tabs.push((Tab::More, format!("{more} ▾")));
+        let mut size = 11.0 * k as f32;
+        let min_pad = 2.0 * k as f32;
+        let mut widths: Vec<f32>;
+        loop {
+            widths = tabs.iter().map(|x| self.text.width(&x.1, size)).collect();
+            if widths.iter().sum::<f32>() + tabs.len() as f32 * 2.0 * min_pad <= t.w as f32 || size < 7.0 * k as f32 {
+                break;
+            }
+            size -= 0.25 * k as f32;
+        }
+        let pad = ((t.w as f32 - widths.iter().sum::<f32>()) / (2.0 * tabs.len() as f32)).max(0.0);
+        self.strip.clear();
+        let (skin, mut x) = (self.skin.clone(), 0.0);
+        for ((tab, label), w) in tabs.into_iter().zip(widths) {
+            let end = x + w + 2.0 * pad;
+            let on = match tab {
+                Tab::Heart => fav,
+                Tab::View(v) => v == self.view,
+                Tab::More => browse::MORE.contains(&self.view),
+            };
+            if on && tab != Tab::Heart {
+                fill(t, (x as i32, y0, end as i32, y1), skin.selected_bg);
+            }
+            self.text.draw(t, &label, x + pad, y0 + (11.0 * k as f32) as i32, size, if on { skin.current } else { skin.normal });
+            self.strip.push((x as i32, end as i32, tab));
+            x = end;
         }
     }
 
@@ -753,8 +1209,9 @@ impl App {
 
     fn row_at(&self) -> Option<usize> {
         let r = self.layout().rows()?;
-        let i = self.scroll + ((self.mouse.1 as i32 - r.1).max(0) / ROW) as usize;
-        (i < self.queue.items.len()).then_some(i)
+        let y = self.mouse.1 as i32 - r.1 - self.header();
+        let i = self.scroll + (y.max(0) / ROW) as usize;
+        (y >= 0 && i < self.row_count()).then_some(i)
     }
 
     fn press(&mut self) {
@@ -781,6 +1238,14 @@ impl App {
                 self.set_slider(b, 0.0);
                 return;
             }
+            Hit::Strip => {
+                self.press_strip();
+                return;
+            }
+            Hit::Rows if self.view != View::Queue => {
+                self.press_library(row, double);
+                return;
+            }
             Hit::Rows => {
                 match row {
                     Some(i) if double => self.choose(i),
@@ -796,7 +1261,41 @@ impl App {
         self.drag();
     }
 
+    fn press_library(&mut self, row: Option<usize>, double: bool) {
+        // El segundo clic de un doble clic que ya abrió algo no debe caer en la página nueva
+        if self.navigated.elapsed() < DOUBLE_CLICK {
+            return;
+        }
+        let in_header = self.layout().rows().is_some_and(|r| (self.mouse.1 as i32) < r.1 + self.header());
+        match row {
+            None if in_header => self.close_group(),
+            None => self.marked.clear(),
+            Some(i) => match self.page.rows[i] {
+                Row::Note(_) | Row::Section(_) => {}
+                Row::Track(_) if !double => self.select_row(i, self.mods.control_key(), self.mods.shift_key()),
+                _ => self.activate(i),
+            },
+        }
+        self.rows_dirty = true;
+    }
+
     fn select_row(&mut self, i: usize, ctrl: bool, shift: bool) {
+        self.rows_dirty = true;
+        if self.view != View::Queue {
+            if !ctrl {
+                self.marked.clear();
+            }
+            if shift {
+                let a = self.anchor.min(self.page.rows.len() - 1);
+                self.marked.extend(a.min(i)..=a.max(i));
+            } else {
+                self.anchor = i;
+                if !self.marked.insert(i) {
+                    self.marked.remove(&i);
+                }
+            }
+            return;
+        }
         let uid = self.queue.items[i].uid;
         if shift {
             let a = self.anchor.min(self.queue.items.len() - 1);
@@ -856,6 +1355,7 @@ impl App {
             Some(Hit::Scroll) => {
                 let f = view::scroll_at(y - l.list_y() as f32, self.set.list_h);
                 self.scroll = (f * self.max_scroll() as f32).round() as usize;
+                self.check_away();
                 self.rows_dirty = true;
             }
             Some(Hit::Resize) => {
@@ -864,7 +1364,7 @@ impl App {
                 let bottom = self.hwnd().and_then(crate::win::work_area).map(|a| a.1);
                 let top = self.window.as_ref().and_then(|w| w.outer_position().ok()).map(|p| p.y);
                 if let (Some(b), Some(t)) = (bottom, top) {
-                    h = h.min((b - t) / self.scale - l.list_y());
+                    h = h.min((b - t) / self.scale - l.list_y() - STRIP);
                 }
                 let h = h.max(MIN_LIST);
                 if h != self.set.list_h {
@@ -948,10 +1448,21 @@ impl App {
             }
             Hit::EqOn => self.eq.set_enabled(!self.eq.enabled()),
             Hit::EqPresets => self.menu(PRESETS.iter().enumerate().map(|(i, p)| item(p.0, p.1, Cmd::Preset(i))).collect()),
-            Hit::Add => self.menu(vec![
-                item("Archivos…", "Files…", Cmd::OpenFiles(Add::Append)),
-                item("Una carpeta…", "A folder…", Cmd::OpenFolder(Add::Append)),
-            ]),
+            Hit::Add => {
+                let mut m = vec![
+                    item("Archivos…", "Files…", Cmd::OpenFiles(Add::Append)),
+                    item("Una carpeta…", "A folder…", Cmd::OpenFolder(Add::Append)),
+                ];
+                let ids = self.marked_tracks();
+                if !ids.is_empty() {
+                    m.insert(0, item("Lo seleccionado", "The selection", Cmd::Enqueue { ids, next: false }));
+                }
+                if !self.lib.tracks.is_empty() {
+                    let ids = (0..self.lib.tracks.len() as u32).collect();
+                    m.push(item("Toda la biblioteca", "Whole library", Cmd::Enqueue { ids, next: false }));
+                }
+                self.menu(m)
+            }
             Hit::Rem => self.menu(vec![
                 item("Quitar las seleccionadas", "Remove selected", Cmd::RemoveSelected),
                 item("Quitar la canción actual", "Remove the current song", Cmd::RemoveCurrent),
@@ -987,6 +1498,30 @@ impl App {
 
     // ------------------------------------------------------------ teclado
 
+    /// En la búsqueda, lo que se escribe va a la búsqueda. Devuelve si la tecla ya se usó.
+    fn type_query(&mut self, k: &Key, text: Option<&str>) -> bool {
+        if self.view != View::Search || self.mods.control_key() && !self.mods.alt_key() {
+            return false;
+        }
+        if let Key::Named(NamedKey::Backspace) = k {
+            if self.group.is_some() {
+                self.close_group();
+            } else {
+                let mut q = self.query.clone();
+                q.pop();
+                self.set_query(q);
+            }
+            return true;
+        }
+        match text.map(|t| t.chars().filter(|c| !c.is_control()).collect::<String>()) {
+            Some(t) if !t.is_empty() => {
+                self.set_query(format!("{}{t}", self.query));
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn key(&mut self, k: Key) {
         let (ctrl, shift) = (self.mods.control_key(), self.mods.shift_key());
         let page = self.visible_rows().max(2) as i32 - 1;
@@ -1003,16 +1538,25 @@ impl App {
                 NamedKey::PageDown => self.move_selection(page),
                 NamedKey::Home => self.move_selection(i32::MIN),
                 NamedKey::End => self.move_selection(i32::MAX),
+                NamedKey::Enter if self.view != View::Queue => {
+                    if let Some(&i) = self.marked.iter().min() {
+                        self.activate(i);
+                    }
+                }
+                NamedKey::Escape if self.group.is_some() => self.close_group(),
+                NamedKey::Escape if self.view == View::Search && !self.query.is_empty() => self.set_query(String::new()),
+                NamedKey::Backspace => self.close_group(),
                 NamedKey::Enter => {
                     if let Some(i) = self.queue.items.iter().position(|i| self.selected.contains(&i.uid)) {
                         self.choose(i);
                     }
                 }
-                NamedKey::Delete => self.run(Cmd::RemoveSelected),
+                NamedKey::Delete if self.view == View::Queue => self.run(Cmd::RemoveSelected),
                 _ => {}
             },
             Key::Character(c) => match (c.to_lowercase().as_str(), ctrl) {
                 ("a", true) => self.run(Cmd::SelectAll),
+                ("f", true) => self.show(View::Search),
                 (_, true) => {}
                 // Las teclas del reproductor clásico
                 ("z", _) => self.act(Hit::Prev),
@@ -1030,14 +1574,38 @@ impl App {
     }
 
     fn move_selection(&mut self, d: i32) {
-        let n = self.queue.items.len();
+        let n = self.row_count();
         if n == 0 {
             return;
         }
-        let from = if self.selected.is_empty() { self.queue.cur.unwrap_or(0) } else { self.anchor };
+        let from = match self.view {
+            View::Queue if self.selected.is_empty() => self.queue.cur.unwrap_or(0),
+            _ => self.anchor,
+        };
         let to = from.saturating_add_signed(d as isize).min(n - 1);
         self.select_row(to, false, false);
         self.reveal_row(to);
+    }
+}
+
+/// Cómo se ve una fila.
+#[derive(Default)]
+struct Look {
+    main: String,
+    detail: String,
+    right: String,
+    strong: bool,
+    selected: bool,
+    faded: bool,
+}
+
+/// Rellena un rectángulo dentro del recorte.
+fn fill(t: &mut Target, (x0, y0, x1, y1): (i32, i32, i32, i32), c: u32) {
+    let (x0, x1) = (x0.max(t.clip.0) as usize, x1.min(t.clip.2).max(0) as usize);
+    for y in y0.max(t.clip.1)..y1.min(t.clip.3) {
+        if x0 < x1 {
+            t.px[y as usize * t.w + x0..y as usize * t.w + x1].fill(c);
+        }
     }
 }
 
@@ -1120,6 +1688,9 @@ impl ApplicationHandler<Msg> for App {
         self.window = Some(win);
         self.apply_on_top();
         self.resize();
+        let proxy = self.proxy.clone();
+        self.media = self.hwnd().and_then(|h| Media::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
+        self.scan(None);
 
         let args = std::mem::take(&mut self.args);
         let opening = args.iter().any(|p| !tags::has_ext(p, &["wsz", "zip"]));
@@ -1140,7 +1711,11 @@ impl ApplicationHandler<Msg> for App {
                     self.say(tr("No se encontró música", "No music found").into());
                     return;
                 }
-                let items = paths.into_iter().map(Item::new).collect();
+                let known = |p: PathBuf| self.lib.find(&p).map_or_else(|| Item::new(p), |i| self.lib.tracks[i as usize].item());
+                let items = paths.into_iter().map(known).collect();
+                if self.view != View::Queue {
+                    self.show(View::Queue);
+                }
                 if how == Add::Play {
                     self.stop();
                     self.queue.clear();
@@ -1177,6 +1752,22 @@ impl ApplicationHandler<Msg> for App {
                 self.queue_changed();
             }
             Msg::Skin(p) => self.import_skin(&p),
+            Msg::Root(p) => {
+                self.scan(Some(p));
+                self.show(View::Artists);
+            }
+            Msg::Scanning(n, total) => {
+                if self.scanning.is_some() {
+                    self.scanning = Some((n, total));
+                    if self.lib.tracks.is_empty() {
+                        self.rebuild();
+                    } else {
+                        self.say(format!("{} {n}/{total}", tr("Leyendo la música…", "Reading your music…")));
+                    }
+                }
+            }
+            Msg::Scanned(l) => self.scanned(l),
+            Msg::Key(k) => self.media_key(k),
         }
     }
 
@@ -1191,7 +1782,12 @@ impl ApplicationHandler<Msg> for App {
             WindowEvent::ScaleFactorChanged { mut inner_size_writer, .. } => {
                 let _ = inner_size_writer.request_inner_size(self.size());
             }
-            WindowEvent::Focused(f) => self.focused = f,
+            WindowEvent::Focused(f) => {
+                self.focused = f;
+                if f && self.scanned_at.elapsed() > RESCAN && self.scanning.is_none() {
+                    self.scan(None);
+                }
+            }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position: p, .. } => {
                 self.mouse = (p.x as f32 / self.scale as f32, p.y as f32 / self.scale as f32);
@@ -1202,6 +1798,13 @@ impl ApplicationHandler<Msg> for App {
                 ElementState::Released => self.release(),
             },
             WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Right, .. } => match (self.hit(), self.row_at()) {
+                (Some(Hit::Rows), Some(i)) if self.view != View::Queue => {
+                    if !self.marked.contains(&i) {
+                        self.select_row(i, false, false);
+                    }
+                    self.redraw();
+                    self.library_menu(i);
+                }
                 (Some(Hit::Rows), Some(i)) => {
                     if !self.selected.contains(&self.queue.items[i].uid) {
                         self.select_row(i, false, false);
@@ -1224,8 +1827,10 @@ impl ApplicationHandler<Msg> for App {
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } if event.state == ElementState::Pressed => {
                 // Mantener presionado solo repite lo que tiene sentido repetir
-                if !event.repeat || matches!(event.logical_key, Key::Named(n) if n != NamedKey::Space && n != NamedKey::Enter) {
-                    self.key(event.logical_key);
+                if !event.repeat || matches!(event.logical_key, Key::Named(n) if n != NamedKey::Space && n != NamedKey::Enter) || self.view == View::Search {
+                    if !self.type_query(&event.logical_key, event.text.as_deref()) {
+                        self.key(event.logical_key);
+                    }
                 }
             }
             WindowEvent::DroppedFile(p) => self.dropped.push(p),
@@ -1249,6 +1854,7 @@ impl ApplicationHandler<Msg> for App {
         let now = Instant::now();
         if now >= self.next_tick {
             self.audio_events();
+            self.update_media();
             let busy = !self.minimized && self.redraw();
             self.next_tick = now + Duration::from_millis(if busy { 33 } else { 110 });
         }

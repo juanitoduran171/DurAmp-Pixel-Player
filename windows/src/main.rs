@@ -3,7 +3,10 @@
 
 mod app;
 mod audio;
+mod browse;
 mod eq;
+mod library;
+mod media;
 mod queue;
 mod skin;
 mod store;

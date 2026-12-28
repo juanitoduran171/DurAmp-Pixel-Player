@@ -30,6 +30,11 @@ Pruebas: `cargo test`. Con música propia: `$env:DURAMP_MUSIC="C:\Musica"; cargo
 | `L` / `Mayús`+`L` | Abrir archivos / carpeta |
 | `Entre`, `Supr`, `Ctrl`+`A` | Reproducir, quitar, seleccionar todo |
 
+| `Ctrl`+`F` | Buscar en la biblioteca |
+| `Retroceso`, `Esc` | Salir del artista, álbum o carpeta abierto |
+
+También funcionan las teclas multimedia, los botones de los audífonos y el panel de reproducción de Windows.
+
 Doble clic en el balance o en una banda del EQ la devuelve al centro. La esquina inferior derecha cambia el alto de la lista.
 
 ## Código
@@ -42,11 +47,14 @@ Doble clic en el balance o en una banda del EQ la devuelve al centro. La esquina
 | `audio.rs` | Decodificación, remuestreo y salida | Media3 |
 | `eq.rs` / `vis.rs` | Ecualizador / visualizador | `EqProcessor` / `Vis`, `VisTap` |
 | `queue.rs` | Lista, aleatorio y repetición | Media3 |
+| `library.rs` / `browse.rs` | Índice de música, favoritos e historial / contenido de cada pestaña | `Library` / `MainActivity` |
+| `media.rs` | Teclas multimedia y panel de Windows | Media3 |
 | `tags.rs`, `text.rs`, `store.rs`, `win.rs` | Etiquetas, texto, ajustes y menús de Windows | |
 
-Los ajustes, la lista y los skins importados se guardan en `%APPDATA%\DurAmp` (o en la carpeta de `DURAMP_DATA`).
+La carpeta de música se revisa al arrancar y al volver a la ventana; solo se vuelven a leer los archivos nuevos o cambiados.
+
+Los ajustes, la lista, el índice, los favoritos y los skins importados se guardan en `%APPDATA%\DurAmp` (o en la carpeta de `DURAMP_DATA`).
 
 ## Pendiente
 
-Biblioteca con búsqueda y favoritos, letras y carátula, repetición A-B, analizador Seven Phases, teclas multimedia,
-instancia única, asociación de archivos e instalador.
+Letras y carátula, repetición A-B, analizador Seven Phases, instancia única, asociación de archivos e instalador.

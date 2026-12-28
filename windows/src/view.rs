@@ -8,6 +8,8 @@ use crate::vis;
 
 pub const W: i32 = 275;
 pub const PANEL: i32 = 116;
+/// Alto de la franja de pestañas, debajo de la lista
+pub const STRIP: i32 = 16;
 pub const LIST_TOP: i32 = 20;
 pub const LIST_BOTTOM: i32 = 38;
 pub const LIST_LEFT: i32 = 12;
@@ -36,7 +38,7 @@ pub enum Hit {
     // Ecualizador (None = preamp)
     EqClose, EqOn, EqPresets, Slider(Option<usize>),
     // Lista
-    PlClose, Add, Rem, Sel, Misc, List, Scroll, Rows, Resize,
+    PlClose, Add, Rem, Sel, Misc, List, Scroll, Rows, Resize, Strip,
 }
 
 /// Qué partes se ven y dónde empieza cada una.
@@ -51,7 +53,7 @@ impl Layout {
         PANEL + if self.eq { PANEL } else { 0 }
     }
     pub fn height(&self) -> i32 {
-        self.list_y() + self.list.unwrap_or(0)
+        self.list_y() + self.list.map_or(0, |h| h + STRIP)
     }
     /// Zona de las filas: x0, y0, x1, y1
     pub fn rows(&self) -> Option<Clip> {
@@ -269,7 +271,7 @@ fn draw_eq(c: &mut Sheet, v: &Scene, y0: i32) {
 
 fn draw_list(c: &mut Sheet, v: &Scene, y0: i32, h: i32) {
     let Some(b) = v.skin.sheet_min("pledit", 280, 110) else { return };
-    c.fill(0, y0, W, h, v.skin.normal_bg);
+    c.fill(0, y0, W, h + STRIP, v.skin.normal_bg);
     let (end, ty) = (y0 + h, if v.focused { 0 } else { 21 });
     let title_x = (W - 100) / 2;
     for (from, to) in [(25, title_x), (title_x + 100, W - 25)] {
@@ -365,6 +367,9 @@ pub fn hit(l: Layout, x: i32, y: i32) -> Option<Hit> {
             _ => Some(Hit::Rows),
         };
     }
+    if y >= h {
+        return Some(Hit::Strip);
+    }
     let y = y - (h - LIST_BOTTOM);
     const R: i32 = W - 150;
     const Z: [Zone; 12] = [
@@ -417,13 +422,14 @@ mod tests {
     #[test]
     fn zones() {
         let l = Layout { eq: true, list: Some(232) };
-        assert_eq!(l.height(), 464);
+        assert_eq!(l.height(), 464 + STRIP);
         assert_eq!(hit(l, 45, 95), Some(Hit::Play));
         assert_eq!(hit(l, 85, 116 + 60), Some(Hit::Slider(Some(0))));
         assert_eq!(hit(l, 247, 116 + 60), Some(Hit::Slider(Some(9))));
         assert_eq!(hit(l, 100, 300), Some(Hit::Rows));
         assert_eq!(hit(l, 270, 460), Some(Hit::Resize));
-        assert_eq!(hit(l, 270, 464), None);
+        assert_eq!(hit(l, 270, 464), Some(Hit::Strip));
+        assert_eq!(hit(l, 270, 480), None);
         assert_eq!(hit(Layout { eq: false, list: None }, 100, 116), None);
     }
 

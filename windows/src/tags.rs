@@ -3,7 +3,7 @@
 use lofty::config::{ParseOptions, ParsingMode};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
-use lofty::tag::Accessor;
+use lofty::tag::{Accessor, ItemKey};
 use std::path::{Path, PathBuf};
 
 pub const AUDIO: [&str; 9] = ["mp3", "flac", "m4a", "aac", "ogg", "oga", "opus", "wav", "mp4"];
@@ -18,6 +18,11 @@ pub struct Tags {
     pub artist: String,
     pub duration_ms: u64,
     pub bitrate: u32,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    /// disco × 1000 + pista
+    pub track_no: u32,
 }
 
 pub fn read(p: &Path) -> Option<Tags> {
@@ -33,6 +38,18 @@ pub fn read(p: &Path) -> Option<Tags> {
         }
         if t.artist.is_empty() {
             t.artist = clean(tag.artist());
+        }
+        if t.album.is_empty() {
+            t.album = clean(tag.album());
+        }
+        if t.album_artist.is_empty() {
+            t.album_artist = clean(tag.get_string(&ItemKey::AlbumArtist).map(Into::into));
+        }
+        if t.genre.is_empty() {
+            t.genre = clean(tag.genre());
+        }
+        if t.track_no == 0 {
+            t.track_no = tag.disk().unwrap_or(0).min(999) * 1000 + tag.track().unwrap_or(0).min(999);
         }
     }
     Some(t)
