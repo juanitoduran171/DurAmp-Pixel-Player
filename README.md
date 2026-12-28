@@ -9,7 +9,7 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 **English** | [Español](README.es.md)
 
-[![Download Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.2) [![Download Android](https://img.shields.io/badge/Download-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Buy me a beer with PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20Buy%20me%20a%20beer-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
+[![Download Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.3) [![Download Android](https://img.shields.io/badge/Download-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Buy me a beer with PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20Buy%20me%20a%20beer-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
 
 <img src="images/main.png" width="30%" alt="Main window with cover, synced lyrics and track list"> <img src="images/eq.png" width="30%" alt="10-band equalizer"> <img src="images/analyzer.png" width="30%" alt="Hidden spectrum analyzer">
 
@@ -45,7 +45,7 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 The same player, rewritten from scratch in **Rust** for Windows 10 and 11 (64-bit).
 
-**Download:** [installer](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.2/DurAmp-0.1.2-setup.exe) (4 MB) or [portable version](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.2/DurAmp-0.1.2-portable.zip) (3 MB). See the [release notes](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.2).
+**Download:** [installer](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.3/DurAmp-0.1.3-setup.exe) (4 MB) or [portable version](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.3/DurAmp-0.1.3-portable.zip) (3 MB). See the [release notes](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.3).
 
 <sub>The files are not digitally signed, so Windows may show "Windows protected your PC". To continue, choose "More info" and then "Run anyway".</sub>
 
@@ -72,7 +72,7 @@ The same player, rewritten from scratch in **Rust** for Windows 10 and 11 (64-bi
 
 - **Classic `.wsz` skins, 10-band EQ, synced lyrics, A/B repeat and the Seven Phases analyzer**, like on Android.
 - **Library** with artists, genres, favorites, recent and search, tested with 4,200 songs.
-- **Gapless playback** and support for media keys, the Windows media controls and buttons on the taskbar preview.
+- **Gapless playback** and support for media keys, the Windows media controls and a taskbar preview with buttons and the album cover or visualizer.
 - **Installer or portable.** The installer doesn't need administrator rights. The portable version keeps everything in its own folder, and finds the music on your USB drive even if the drive letter changes.
 - **An icon for each format.** Choose which file types to integrate.
 

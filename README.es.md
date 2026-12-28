@@ -9,7 +9,7 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 [English](README.md) | **Español**
 
-[![Descargar Windows](https://img.shields.io/badge/Descargar-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.2) [![Descargar Android](https://img.shields.io/badge/Descargar-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Cómprame una cerveza por PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20C%C3%B3mprame%20una%20cerveza-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
+[![Descargar Windows](https://img.shields.io/badge/Descargar-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.3) [![Descargar Android](https://img.shields.io/badge/Descargar-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Cómprame una cerveza por PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20C%C3%B3mprame%20una%20cerveza-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
 
 <img src="images/main-es.png" width="30%" alt="Ventana principal con carátula, letra sincronizada y lista"> <img src="images/eq.png" width="30%" alt="Ecualizador de 10 bandas"> <img src="images/analyzer.png" width="30%" alt="Analizador de espectro oculto">
 
@@ -45,7 +45,7 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bits).
 
-**Descargar:** [instalador](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.2/DurAmp-0.1.2-setup.exe) (4 MB) o [versión portable](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.2/DurAmp-0.1.2-portable.zip) (3 MB). Mira las [notas de la versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.2).
+**Descargar:** [instalador](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.3/DurAmp-0.1.3-setup.exe) (4 MB) o [versión portable](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.3/DurAmp-0.1.3-portable.zip) (3 MB). Mira las [notas de la versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.3).
 
 <sub>Los archivos no tienen firma digital, así que Windows puede mostrar "Windows protegió su PC". Para continuar, elige "Más información" y luego "Ejecutar de todas formas".</sub>
 
@@ -72,7 +72,7 @@ El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bi
 
 - **Skins clásicos `.wsz`, ecualizador de 10 bandas, letra sincronizada, repetición A/B y el analizador Seven Phases**, como en Android.
 - **Biblioteca** con artistas, géneros, favoritos, recientes y búsqueda, probada con 4200 canciones.
-- **Reproducción sin cortes** entre canciones, teclas multimedia, controles de Windows y botones en la vista previa de la barra de tareas.
+- **Reproducción sin cortes** entre canciones, teclas multimedia, controles de Windows y vista previa en la barra de tareas con botones y la carátula o el visualizador.
 - **Instalable o portable.** El instalador no pide administrador. La portable guarda todo en su carpeta y encuentra la música de tu USB aunque cambie la letra del disco.
 - **Un icono para cada formato.** Tú eliges qué extensiones integrar.
 
