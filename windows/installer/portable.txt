@@ -1,0 +1,13 @@
+﻿DurAmp Pixel Player - versión portable
+
+Descomprime la carpeta completa donde quieras (también en un USB) y abre DurAmp.exe.
+
+Los ajustes, la lista, la biblioteca y los skins se guardan en la carpeta "data", aquí al lado.
+Para actualizar, reemplaza DurAmp.exe y conserva "data".
+
+No borres este archivo: si falta, DurAmp guarda todo en tu usuario de Windows, como la versión instalada.
+
+----
+
+Portable version. Extract the whole folder anywhere and open DurAmp.exe. Everything is saved in the "data" folder.
+Keep this file: without it, DurAmp saves its data in your Windows user, like the installed version.

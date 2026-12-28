@@ -1,6 +1,7 @@
 //! La ventana: une la lista, el audio y el dibujo, y atiende ratón, teclado y menús.
 
 use crate::analyzer::{self, Analyzer};
+use crate::assoc;
 use crate::audio::{Audio, Event};
 use crate::browse::{self, count, Group, Page, Row, View};
 use crate::eq::{EqSettings, BANDS, FREQS, PRESETS};
@@ -35,6 +36,9 @@ use winit::window::{Icon, Window, WindowId, WindowLevel};
 const ROW: i32 = 14; // alto de cada fila, en px del skin
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const MIN_LIST: i32 = 116;
+/// Al abrir varias canciones, Windows abre un DurAmp por cada una: se juntan en una sola lista
+const GATHER: Duration = Duration::from_millis(250);
+const STRAGGLER: Duration = Duration::from_secs(2);
 /// Mantener presionado el visualizador abre el analizador, como en Android
 const LONG_PRESS: Duration = Duration::from_millis(600);
 /// Al volver a la ventana se revisa la carpeta de música, si pasó este tiempo desde la última vez
@@ -43,6 +47,8 @@ const RESCAN: Duration = Duration::from_secs(60);
 /// Lo que llega desde otros hilos.
 pub enum Msg {
     Files { paths: Vec<PathBuf>, how: Add },
+    /// Se abrió DurAmp otra vez, con estos archivos
+    Open(Vec<PathBuf>),
     Tags(Vec<(u64, Option<Tags>)>),
     Skin(PathBuf),
     /// Eligió esta carpeta de música
@@ -83,6 +89,9 @@ enum Cmd {
     OnTop,
     Skin(String),
     ImportSkin,
+    /// Integrar (o quitar) estas extensiones en Windows
+    Types(Vec<&'static str>, bool),
+    DefaultApps,
     About,
     Quit,
     RemoveSelected,
@@ -113,7 +122,10 @@ type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
 pub struct App {
     proxy: EventLoopProxy<Msg>,
-    args: Vec<PathBuf>,
+    /// Archivos con los que se abrió, todavía llegando
+    incoming: Vec<PathBuf>,
+    incoming_at: Instant,
+    opened_at: Option<Instant>,
     window: Option<Rc<Window>>,
     surface: Option<Surface>,
     set: Settings,
@@ -207,7 +219,9 @@ impl App {
             pressed_at: now,
             mouse_inside: false,
             proxy,
-            args,
+            incoming: args,
+            incoming_at: now,
+            opened_at: None,
             window: None,
             surface: None,
             scale: 2,
@@ -445,6 +459,17 @@ impl App {
         }
     }
 
+    /// Abre lo que llegó de fuera cuando deja de llegar.
+    fn open_incoming(&mut self) {
+        if self.incoming.is_empty() || self.incoming_at.elapsed() < GATHER {
+            return;
+        }
+        let paths = std::mem::take(&mut self.incoming);
+        let more = self.opened_at.is_some_and(|t| t.elapsed() < STRAGGLER);
+        self.opened_at = Some(Instant::now());
+        self.open_paths(paths, if more { Add::Append } else { Add::Play });
+    }
+
     fn remove(&mut self, keep: impl Fn(&Item) -> bool) {
         let removed = self.queue.retain(|_, i| keep(i));
         self.selected.retain(|u| self.queue.items.iter().any(|i| i.uid == *u));
@@ -536,6 +561,22 @@ impl App {
             .collect();
         sk.extend([Menu::Sep, Menu::Item(tr("Importar…", "Import…").into(), Cmd::ImportSkin)]);
         let sizes = (1..=self.max_scale()).map(|n| Menu::Check(format!("{n}×"), n as i32 == self.scale, Cmd::Scale(n))).collect();
+        let on: Vec<bool> = assoc::TYPES.iter().map(|t| assoc::is_on(t)).collect();
+        let mut types: Vec<Menu<Cmd>> = assoc::TYPES
+            .iter()
+            .zip(&on)
+            .map(|(t, on)| {
+                let name = if *t == "wsz" { "WSZ (skins)".into() } else { t.to_uppercase() };
+                Menu::Check(name, *on, Cmd::Types(vec![t], !on))
+            })
+            .collect();
+        types.push(Menu::Sep);
+        types.push(Menu::Item(tr("Todos", "All").into(), Cmd::Types(assoc::TYPES.to_vec(), true)));
+        types.push(Menu::Item(tr("Ninguno", "None").into(), Cmd::Types(assoc::TYPES.to_vec(), false)));
+        if on.contains(&true) {
+            types.push(Menu::Sep);
+            types.push(Menu::Item(tr("Elegir como predeterminado…", "Set as default…").into(), Cmd::DefaultApps));
+        }
         self.menu(vec![
             Menu::Item(tr("Abrir archivos…\tL", "Open files…\tL").into(), Cmd::OpenFiles(Add::Play)),
             Menu::Item(tr("Abrir carpeta…\tMayús+L", "Open folder…\tShift+L").into(), Cmd::OpenFolder(Add::Play)),
@@ -549,6 +590,7 @@ impl App {
             Menu::Sub(tr("Tamaño", "Size").into(), sizes),
             Menu::Check(tr("Siempre visible", "Always on top").into(), self.set.on_top, Cmd::OnTop),
             Menu::Sep,
+            Menu::Sub(tr("Tipos de archivo", "File types").into(), types),
             Menu::Item(tr("Acerca de…", "About…").into(), Cmd::About),
             Menu::Item(tr("Salir", "Exit").into(), Cmd::Quit),
         ]);
@@ -832,10 +874,21 @@ impl App {
                 self.apply_on_top();
             }
             Cmd::Skin(n) => self.use_skin(n),
+            Cmd::Types(t, on) => {
+                let ok = if on { assoc::change(&t, &[]) } else { assoc::change(&[], &t) };
+                let what = if let [one] = t[..] { one.to_uppercase() } else { tr("Todos los tipos", "All types").into() };
+                self.say(match (ok, on) {
+                    (false, _) => tr("Windows no dejó cambiar los tipos de archivo", "Windows did not allow changing file types").into(),
+                    (_, true) => format!("{what}: {}", tr("integrado en Windows", "added to Windows")),
+                    (_, false) => format!("{what}: {}", tr("quitado de Windows", "removed from Windows")),
+                });
+            }
+            Cmd::DefaultApps => crate::win::default_apps(),
             Cmd::About => {
                 let text = format!(
-                    "DurAmp Pixel Player {}\n\n{} Juanito Durán\ngithub.com/juanitoduran171/DurAmp-Pixel-Player\n\n{}\n\n{}\nCopyright (c) 2008-2015 Max Mikhailov, {}",
+                    "DurAmp Pixel Player {}{}\n\n{} Juanito Durán\ngithub.com/juanitoduran171/DurAmp-Pixel-Player\n\n{}\n\n{}\nCopyright (c) 2008-2015 Max Mikhailov, {}",
                     env!("CARGO_PKG_VERSION"),
+                    if store::portable().is_some() { " portable" } else { "" },
                     tr("Hecho por", "Made by"),
                     tr("Licencia MIT (el logo no está incluido en la licencia).", "MIT License (the logo is not covered by the license)."),
                     tr("Analizador de espectro: port de Seven Phases Spectrum Analyzer 1.09.", "Spectrum analyzer: port of Seven Phases Spectrum Analyzer 1.09."),
@@ -1931,9 +1984,11 @@ impl ApplicationHandler<Msg> for App {
         self.media = self.hwnd().and_then(|h| Media::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
         self.scan(None);
 
-        let args = std::mem::take(&mut self.args);
-        let opening = args.iter().any(|p| !tags::has_ext(p, &["wsz", "zip"]));
-        self.open_paths(args, Add::Play);
+        if let Some(h) = self.hwnd() {
+            crate::win::close_on_shutdown(h);
+        }
+        self.incoming_at = Instant::now();
+        let opening = self.incoming.iter().any(|p| !tags::has_ext(p, &["wsz", "zip"]));
         // Sigue donde quedó, en pausa
         if let (Some(c), true, false) = (self.queue.cur, self.set.position_ms > 0, opening) {
             self.play_at(c, self.set.position_ms, false);
@@ -2007,6 +2062,21 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Scanned(l) => self.scanned(l),
             Msg::Key(k) => self.media_key(k),
+            Msg::Open(paths) => {
+                if let Some(w) = &self.window {
+                    w.set_minimized(false);
+                    w.focus_window();
+                }
+                if !paths.is_empty() {
+                    let several = !self.incoming.is_empty();
+                    self.incoming.extend(paths);
+                    if several {
+                        // Llegan en cualquier orden
+                        self.incoming.sort_by_cached_key(|p| p.to_string_lossy().to_lowercase());
+                    }
+                    self.incoming_at = Instant::now();
+                }
+            }
             Msg::SavePreset(p) => {
                 let p = p.with_extension("json");
                 store::write(&p.to_string_lossy(), &self.ana.s[..crate::phases::IN_PRESET]);
@@ -2107,6 +2177,7 @@ impl ApplicationHandler<Msg> for App {
         }
         let now = Instant::now();
         if now >= self.next_tick {
+            self.open_incoming();
             self.audio_events();
             if self.pressed == Some(Hit::Vis) && now - self.pressed_at > LONG_PRESS && self.hit() == Some(Hit::Vis) {
                 self.pressed = None;

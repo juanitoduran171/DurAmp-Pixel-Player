@@ -44,6 +44,30 @@ pub fn pick_color(hwnd: isize, rgb: u32) -> Option<u32> {
     }
 }
 
+/// Al apagar Windows o actualizar DurAmp, la ventana se cierra como con la X y así guarda la lista y los ajustes.
+pub fn close_on_shutdown(hwnd: isize) {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+        if m == WM_ENDSESSION && w != 0 {
+            SendMessageW(h, WM_CLOSE, 0, 0);
+        }
+        DefSubclassProc(h, m, w, l)
+    }
+    unsafe { SetWindowSubclass(hwnd as _, Some(proc), 1, 0) };
+}
+
+/// Mientras exista, el desinstalador sabe que DurAmp está abierto. Windows lo quita al terminar el programa.
+pub fn mark_running() {
+    let name: Vec<u16> = "DurAmpInstalled\0".encode_utf16().collect();
+    unsafe { windows_sys::Win32::System::Threading::CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+}
+
+/// Página de Windows para elegir con qué se abre la música: ningún programa puede cambiarlo por su cuenta.
+pub fn default_apps() {
+    let _ = std::process::Command::new("explorer.exe").arg("ms-settings:defaultapps?registeredAppUser=DurAmp").spawn();
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.replace('&', "&&").encode_utf16().chain([0]).collect()
 }
