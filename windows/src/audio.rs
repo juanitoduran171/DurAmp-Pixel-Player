@@ -82,12 +82,18 @@ struct Shared {
     volume: AtomicU32,
     eq: Arc<EqSettings>,
     tap: Mutex<Tap>,
+    /// Lo que va sonando, en estéreo y sin EQ ni volumen, para el analizador
+    ana: Mutex<Vec<Frame>>,
+    ana_on: AtomicBool,
     /// (después de cuál, id, archivo)
     next: Mutex<Option<(u64, u64, PathBuf)>>,
     /// Repetición A-B: canción, inicio y final en ms
     ab: Mutex<Option<(u64, u64, u64)>>,
     device_lost: AtomicBool,
 }
+
+/// Si nadie lo recoge, lo que se guarda para el analizador (~1 s)
+const ANA_MAX: usize = 1 << 16;
 
 /// Cuadros que se suavizan a cada lado del salto de B a A, para que no chasquee
 const SEAM: usize = 144;
@@ -125,6 +131,8 @@ impl Audio {
             eq,
             tap: Mutex::new(Tap::new()),
             next: Mutex::new(None),
+            ana: Mutex::default(),
+            ana_on: AtomicBool::new(false),
             ab: Mutex::new(None),
             device_lost: AtomicBool::new(false),
         });
@@ -188,6 +196,20 @@ impl Audio {
         b.events.drain(..).filter(|e| e.0 == gen).map(|e| e.1).collect()
     }
 
+    pub fn set_analyzing(&self, on: bool) {
+        if self.sh.ana_on.swap(on, Relaxed) != on {
+            let mut a = lock(&self.sh.ana);
+            a.clear();
+            a.reserve(ANA_MAX);
+        }
+    }
+
+    /// Pasa a `out` lo que sonó desde la última vez y devuelve la frecuencia de muestreo.
+    pub fn take_analyzed(&self, out: &mut Vec<Frame>) -> u32 {
+        out.append(&mut lock(&self.sh.ana));
+        lock(&self.sh.tap).rate
+    }
+
     /// Copia lo que está sonando para el visualizador y devuelve la frecuencia de muestreo.
     pub fn read_tap(&self, out: &mut [f32; crate::vis::N]) -> Option<u32> {
         let t = lock(&self.sh.tap);
@@ -241,6 +263,12 @@ impl Output {
                     b.events.push(e);
                 }
                 b.cur = Some(m);
+            }
+        }
+        if self.sh.ana_on.load(Relaxed) {
+            let mut a = lock(&self.sh.ana);
+            if a.len() + self.frames.len() <= ANA_MAX {
+                a.extend_from_slice(&self.frames);
             }
         }
         self.eq.refresh(&self.sh.eq);
@@ -928,6 +956,8 @@ mod tests {
             eq: Default::default(),
             tap: Mutex::new(Tap::new()),
             next: Mutex::new(next),
+            ana: Mutex::default(),
+            ana_on: AtomicBool::new(false),
             ab: Mutex::new(ab),
             device_lost: AtomicBool::new(false),
         });

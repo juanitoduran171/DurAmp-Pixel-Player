@@ -22,6 +22,8 @@ pub struct Settings {
     pub show_eq: bool,
     /// Carátula y letra; el ecualizador ocupa el mismo lugar
     pub show_lyrics: bool,
+    /// Ajustes del analizador; vacío hasta que se cambien
+    pub phases: Vec<i32>,
     pub show_list: bool,
     pub list_h: i32,
     /// Pestaña abierta
@@ -48,6 +50,7 @@ impl Default for Settings {
             scale: 0,
             show_eq: false,
             show_lyrics: true,
+            phases: Vec::new(),
             show_list: true,
             list_h: 232,
             tab: 0,
@@ -69,6 +72,11 @@ pub fn dir() -> PathBuf {
 
 pub fn skins_dir() -> PathBuf {
     dir().join("skins")
+}
+
+/// Presets propios del analizador
+pub fn phases_dir() -> PathBuf {
+    dir().join("analyzer")
 }
 
 pub fn read<T: DeserializeOwned>(name: &str) -> Option<T> {

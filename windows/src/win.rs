@@ -28,6 +28,22 @@ pub fn work_area(hwnd: isize) -> Option<(i32, i32)> {
     }
 }
 
+/// Selector de color de Windows. `rgb` es 0x00RRGGBB.
+pub fn pick_color(hwnd: isize, rgb: u32) -> Option<u32> {
+    use windows_sys::Win32::UI::Controls::Dialogs::{ChooseColorW, CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW};
+    let swap = |c: u32| (c & 0xFF) << 16 | c & 0xFF00 | c >> 16 & 0xFF; // Windows usa BGR
+    let mut custom = [0xFFFFFF; 16];
+    unsafe {
+        let mut c: CHOOSECOLORW = std::mem::zeroed();
+        c.lStructSize = std::mem::size_of::<CHOOSECOLORW>() as u32;
+        c.hwndOwner = hwnd as _;
+        c.rgbResult = swap(rgb);
+        c.lpCustColors = custom.as_mut_ptr();
+        c.Flags = CC_FULLOPEN | CC_RGBINIT;
+        (ChooseColorW(&mut c) != 0).then(|| swap(c.rgbResult))
+    }
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.replace('&', "&&").encode_utf16().chain([0]).collect()
 }

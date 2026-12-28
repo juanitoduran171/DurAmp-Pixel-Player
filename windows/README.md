@@ -31,6 +31,7 @@ Pruebas: `cargo test`. Con música propia: `$env:DURAMP_MUSIC="C:\Musica"; cargo
 | `L` / `Mayús`+`L` | Abrir archivos / carpeta |
 | `Entre`, `Supr`, `Ctrl`+`A` | Reproducir, quitar, seleccionar todo |
 | `K` | Mostrar u ocultar la carátula y la letra |
+| `N` | Abrir o cerrar el analizador |
 | `Ctrl`+`F` | Buscar en la biblioteca |
 | `Retroceso`, `Esc` | Salir del artista, álbum o carpeta abierto |
 
@@ -46,6 +47,13 @@ que suena se resalta; un clic en una línea salta a ella y la rueda desplaza la 
 
 El ecualizador ocupa el mismo lugar: el botón EQ cambia entre los dos.
 
+## Analizador
+
+Port de [Seven Phases Spectrum Analyzer](https://github.com/seven-phases/spectrum-analyzer) 1.09, Copyright (c) 2008-2015
+Max Mikhailov, licencia MIT (el aviso completo está en `src/phases.rs`). Se abre manteniendo presionado el visualizador, como en
+Android. Mide el sonido antes del ecualizador y del volumen. El puntero muestra la frecuencia y el nivel; doble clic reinicia
+los picos y los promedios; clic derecho abre los presets, los ajustes y los colores.
+
 ## Código
 
 | Archivo | Qué hace | En Android |
@@ -58,13 +66,14 @@ El ecualizador ocupa el mismo lugar: el botón EQ cambia entre los dos.
 | `queue.rs` | Lista, aleatorio y repetición | Media3 |
 | `library.rs` / `browse.rs` | Índice de música, favoritos e historial / contenido de cada pestaña | `Library` / `MainActivity` |
 | `lyrics.rs` / `panel.rs` | Lectura de letra y carátula / su panel | `Lyrics` / `LyricsView` |
+| `phases.rs` / `analyzer.rs` | Motor de Seven Phases / su panel | `SevenPhases`, `AnaTap` / `AnalyzerView` |
 | `media.rs` | Teclas multimedia y panel de Windows | Media3 |
 | `tags.rs`, `text.rs`, `store.rs`, `win.rs` | Etiquetas, texto, ajustes y menús de Windows | |
 
 La carpeta de música se revisa al arrancar y al volver a la ventana; solo se vuelven a leer los archivos nuevos o cambiados.
 
-Los ajustes, la lista, el índice, los favoritos y los skins importados se guardan en `%APPDATA%\DurAmp` (o en la carpeta de `DURAMP_DATA`).
+Los ajustes, la lista, el índice, los favoritos, los presets del analizador y los skins importados se guardan en `%APPDATA%\DurAmp` (o en la carpeta de `DURAMP_DATA`).
 
 ## Pendiente
 
-Analizador Seven Phases, instancia única, asociación de archivos e instalador.
+Instancia única, asociación de archivos e instalador.

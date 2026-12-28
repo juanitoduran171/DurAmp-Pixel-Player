@@ -25,7 +25,7 @@ souvlaki = "0.8" # teclas multimedia y panel de reproducción de Windows
 
 [dependencies.windows-sys]
 version = "0.59"
-features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"]
+features = ["Win32_Foundation", "Win32_Globalization", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_UI_Controls_Dialogs"]
 
 [dev-dependencies]
 opusic-sys = "0.7" # codificador, para crear el .opus de las pruebas

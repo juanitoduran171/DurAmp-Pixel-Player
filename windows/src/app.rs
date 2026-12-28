@@ -1,5 +1,6 @@
 //! La ventana: une la lista, el audio y el dibujo, y atiende ratón, teclado y menús.
 
+use crate::analyzer::{self, Analyzer};
 use crate::audio::{Audio, Event};
 use crate::browse::{self, count, Group, Page, Row, View};
 use crate::eq::{EqSettings, BANDS, FREQS, PRESETS};
@@ -34,6 +35,8 @@ use winit::window::{Icon, Window, WindowId, WindowLevel};
 const ROW: i32 = 14; // alto de cada fila, en px del skin
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const MIN_LIST: i32 = 116;
+/// Mantener presionado el visualizador abre el analizador, como en Android
+const LONG_PRESS: Duration = Duration::from_millis(600);
 /// Al volver a la ventana se revisa la carpeta de música, si pasó este tiempo desde la última vez
 const RESCAN: Duration = Duration::from_secs(60);
 
@@ -51,6 +54,8 @@ pub enum Msg {
     Key(media::Key),
     /// Letra y carátula de la canción con este uid
     Found(u64, Box<Found>),
+    /// Dónde guardar el preset del analizador
+    SavePreset(PathBuf),
 }
 
 /// Lo que hay en la franja de abajo.
@@ -95,6 +100,7 @@ enum Cmd {
     PickRoot,
     Rescan,
     Lyrics,
+    Analyzer(analyzer::Cmd),
     View(View),
     PlayTracks { ids: Ids, start: usize, shuffle: bool },
     Enqueue { ids: Ids, next: bool },
@@ -169,6 +175,11 @@ pub struct App {
     ab: Option<(u64, u64, Option<u64>)>,
     finder: Sender<(u64, PathBuf)>,
     drawn_at: Instant,
+    ana: Analyzer,
+    /// No se guarda: al volver a abrir la app se ve la carátula y letra
+    ana_open: bool,
+    pressed_at: Instant,
+    mouse_inside: bool,
 }
 
 impl App {
@@ -191,6 +202,10 @@ impl App {
             panel: Panel::default(),
             ab: None,
             drawn_at: now,
+            ana: Analyzer::new(&set.phases),
+            ana_open: false,
+            pressed_at: now,
+            mouse_inside: false,
             proxy,
             args,
             window: None,
@@ -529,6 +544,7 @@ impl App {
             Menu::Item(tr("Actualizar biblioteca", "Update library").into(), Cmd::Rescan),
             Menu::Sep,
             Menu::Check(tr("Carátula y letra\tK", "Cover and lyrics\tK").into(), self.layout().middle == Middle::Lyrics, Cmd::Lyrics),
+            Menu::Check(tr("Analizador\tN", "Analyzer\tN").into(), self.layout().middle == Middle::Analyzer, Cmd::Analyzer(analyzer::Cmd::Close)),
             Menu::Sub("Skins".into(), sk),
             Menu::Sub(tr("Tamaño", "Size").into(), sizes),
             Menu::Check(tr("Siempre visible", "Always on top").into(), self.set.on_top, Cmd::OnTop),
@@ -818,10 +834,12 @@ impl App {
             Cmd::Skin(n) => self.use_skin(n),
             Cmd::About => {
                 let text = format!(
-                    "DurAmp Pixel Player {}\n\n{} Juanito Durán\ngithub.com/juanitoduran171/DurAmp-Pixel-Player\n\n{}",
+                    "DurAmp Pixel Player {}\n\n{} Juanito Durán\ngithub.com/juanitoduran171/DurAmp-Pixel-Player\n\n{}\n\n{}\nCopyright (c) 2008-2015 Max Mikhailov, {}",
                     env!("CARGO_PKG_VERSION"),
                     tr("Hecho por", "Made by"),
-                    tr("Licencia MIT (el logo no está incluido en la licencia).", "MIT License (the logo is not covered by the license).")
+                    tr("Licencia MIT (el logo no está incluido en la licencia).", "MIT License (the logo is not covered by the license)."),
+                    tr("Analizador de espectro: port de Seven Phases Spectrum Analyzer 1.09.", "Spectrum analyzer: port of Seven Phases Spectrum Analyzer 1.09."),
+                    tr("licencia MIT.", "MIT License.")
                 );
                 std::thread::spawn(move || rfd::MessageDialog::new().set_title("DurAmp").set_description(text).show());
             }
@@ -873,6 +891,7 @@ impl App {
             Cmd::PickRoot => self.dialog(|d| Some(Msg::Root(d.pick_folder()?))),
             Cmd::Rescan => self.scan(None),
             Cmd::Lyrics => self.toggle_lyrics(),
+            Cmd::Analyzer(c) => self.analyzer_cmd(c),
             Cmd::View(v) => self.show(v),
             Cmd::PlayTracks { ids, start, shuffle } => self.play_tracks(ids, start, shuffle),
             Cmd::Enqueue { ids, next } => {
@@ -911,6 +930,7 @@ impl App {
 
     fn layout(&self) -> Layout {
         let middle = match () {
+            _ if self.ana_open => Middle::Analyzer,
             _ if self.set.show_eq => Middle::Eq,
             _ if self.set.show_lyrics => Middle::Lyrics,
             _ => Middle::None,
@@ -921,7 +941,73 @@ impl App {
     fn toggle_lyrics(&mut self) {
         self.set.show_lyrics = self.layout().middle != Middle::Lyrics;
         self.set.show_eq = false;
+        self.ana_open = false;
         self.resize();
+    }
+
+    fn toggle_analyzer(&mut self) {
+        self.ana_open = !self.ana_open;
+        self.resize();
+    }
+
+    /// Como `update_panel`, para el analizador.
+    fn update_analyzer(&mut self) -> (bool, bool) {
+        let on = self.layout().middle == Middle::Analyzer;
+        self.audio.set_analyzing(on);
+        if !on {
+            return (false, false);
+        }
+        let k = self.scale as f32;
+        self.ana.feed(|v| self.audio.take_analyzed(v), self.mode == Mode::Play);
+        let at = (self.mouse.0 * k, (self.mouse.1 - PANEL as f32) * k);
+        let pointer = (self.mouse_inside && self.hit() == Some(Hit::Analyzer)).then_some(at);
+        let changed = self.ana.render(&mut self.text, (W * self.scale) as usize, (PANEL * self.scale) as usize, pointer);
+        (changed, changed)
+    }
+
+    fn analyzer_menu(&mut self) {
+        let own = std::fs::read_dir(store::phases_dir()).into_iter().flatten().flatten().filter_map(|e| {
+            let p = e.path();
+            let v: crate::phases::Preset = store::read(p.to_str()?)?;
+            Some((p.file_stem()?.to_string_lossy().into_owned(), p, std::array::from_fn(|i| crate::phases::clamp(i, v[i]))))
+        });
+        let menu = self.ana.menu(own.collect());
+        let Some(hwnd) = self.hwnd() else { return };
+        if let Some(c) = popup(hwnd, &menu) {
+            self.run(Cmd::Analyzer(c));
+        }
+    }
+
+    fn analyzer_cmd(&mut self, c: analyzer::Cmd) {
+        use crate::phases::{COLORS, IN_PRESET};
+        match c {
+            analyzer::Cmd::Set(i, v) => self.ana.set(i, v),
+            analyzer::Cmd::Load(p) => self.ana.load(&p),
+            analyzer::Cmd::Color(i) => {
+                let old = self.ana.s[i] as u32;
+                if let Some(rgb) = self.hwnd().and_then(|h| crate::win::pick_color(h, old & 0xFFFFFF)) {
+                    self.ana.set(i, (old & 0xFF000000 | rgb) as i32);
+                }
+            }
+            analyzer::Cmd::DefaultColors => COLORS.iter().enumerate().for_each(|(i, &c)| self.ana.set(IN_PRESET + i, c as i32)),
+            analyzer::Cmd::Save => {
+                let _ = std::fs::create_dir_all(store::phases_dir());
+                let name = tr("Mi preset", "My preset");
+                self.dialog(move |d| {
+                    let d = d.set_directory(store::phases_dir()).set_file_name(name).add_filter("Preset", &["json"]);
+                    Some(Msg::SavePreset(d.save_file()?))
+                });
+            }
+            analyzer::Cmd::Delete(p) => {
+                let ok = std::fs::remove_file(&p).is_ok();
+                let name = p.file_stem().unwrap_or_default().to_string_lossy();
+                self.say(format!("{}: {name}", if ok { tr("Borrado", "Deleted") } else { tr("No se pudo borrar", "Could not delete") }));
+            }
+            analyzer::Cmd::Reset => self.ana.reset(),
+            analyzer::Cmd::Freeze => self.ana.freeze(),
+            analyzer::Cmd::Close => self.toggle_analyzer(),
+        }
+        self.set.phases = self.ana.s.to_vec();
     }
 
     /// Pide la letra si cambió la canción y mueve la que hay. Devuelve si hay que dibujarla y si sigue en movimiento.
@@ -1065,7 +1151,9 @@ impl App {
         let rate = if self.mode == Mode::Play && vis_mode != vis::Mode::Off { self.audio.read_tap(&mut samples) } else { None };
         let shown = self.vis.update(vis_mode, rate.map(|_| &samples), rate.unwrap_or(44100), &self.skin.vis_colors);
 
-        let (lyrics_dirty, lyrics_moving) = self.update_panel();
+        // Los dos se dibujan encima del lienzo, en el mismo lugar
+        let (a, b) = (self.update_panel(), self.update_analyzer());
+        let (panel_dirty, panel_moving) = (a.0 || b.0, a.1 || b.1);
         let layout = self.layout();
         let (title, dur) = (self.title(), self.duration());
         let max = self.max_scroll();
@@ -1108,8 +1196,8 @@ impl App {
         // La letra va encima del lienzo: si se mueve o se toca su zona, se pinta entera
         let p = (PANEL as usize, 2 * PANEL as usize);
         let changed = match changed {
-            None if lyrics_dirty => Some(p),
-            Some(r) if lyrics_dirty || layout.middle == Middle::Lyrics && r.0 < p.1 && r.1 > p.0 => Some((r.0.min(p.0), r.1.max(p.1))),
+            None if panel_dirty => Some(p),
+            Some(r) if panel_dirty || matches!(layout.middle, Middle::Lyrics | Middle::Analyzer) && r.0 < p.1 && r.1 > p.0 => Some((r.0.min(p.0), r.1.max(p.1))),
             r => r,
         };
         if let Some(range) = changed {
@@ -1117,7 +1205,7 @@ impl App {
             self.rows_dirty = false;
             self.present(range);
         }
-        shown || lyrics_moving || self.mode == Mode::Play && vis_mode != vis::Mode::Off
+        shown || panel_moving || self.mode == Mode::Play && vis_mode != vis::Mode::Off
     }
 
     /// Pinta en la ventana las filas `range` del lienzo.
@@ -1160,9 +1248,14 @@ impl App {
                 }
             }
         }
-        if self.layout().middle == Middle::Lyrics && y0 <= PANEL as usize * s && y1 > PANEL as usize * s {
+        let middle = self.layout().middle;
+        if matches!(middle, Middle::Lyrics | Middle::Analyzer) && y0 <= PANEL as usize * s && y1 > PANEL as usize * s {
             let mut t = Target { px: out, w, clip: (0, y0 as i32, w as i32, y1 as i32) };
-            self.panel.draw(&mut t, &mut self.text, &self.skin, PANEL);
+            if middle == Middle::Analyzer {
+                self.ana.draw(&mut t, PANEL * self.scale);
+            } else {
+                self.panel.draw(&mut t, &mut self.text, &self.skin, PANEL);
+            }
         }
         let Some(r) = self.layout().rows().filter(|_| (y0, y1) == (0, h)) else { return };
         let k = self.scale;
@@ -1329,7 +1422,11 @@ impl App {
         let double = self.last_click.is_some_and(|l| l.0 == h && l.1 == key && now - l.2 < DOUBLE_CLICK);
         self.last_click = (!double).then_some((h, key, now));
         match h {
-            Hit::Drag => {
+            Hit::Analyzer if double => {
+                self.ana.reset();
+                return;
+            }
+            Hit::Drag | Hit::Analyzer => {
                 if let Some(w) = &self.window {
                     let _ = w.drag_window();
                 }
@@ -1372,6 +1469,7 @@ impl App {
             _ => {}
         }
         self.pressed = Some(h);
+        self.pressed_at = now;
         self.drag();
     }
 
@@ -1517,7 +1615,8 @@ impl App {
             }
             Hit::Close => self.exit = true,
             Hit::Eq | Hit::EqClose => {
-                self.set.show_eq = !self.set.show_eq;
+                self.set.show_eq = self.layout().middle != Middle::Eq;
+                self.ana_open = false;
                 self.resize();
             }
             Hit::LyricsClose => self.toggle_lyrics(),
@@ -1689,6 +1788,7 @@ impl App {
                 ("r", _) => self.act(Hit::Repeat),
                 ("a", _) => self.press_ab(),
                 ("k", _) => self.toggle_lyrics(),
+                ("n", _) => self.toggle_analyzer(),
                 ("l", _) => self.run(if shift { Cmd::OpenFolder(Add::Play) } else { Cmd::OpenFiles(Add::Play) }),
                 _ => {}
             },
@@ -1907,6 +2007,11 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Scanned(l) => self.scanned(l),
             Msg::Key(k) => self.media_key(k),
+            Msg::SavePreset(p) => {
+                let p = p.with_extension("json");
+                store::write(&p.to_string_lossy(), &self.ana.s[..crate::phases::IN_PRESET]);
+                self.say(format!("{}: {}", tr("Guardado", "Saved"), p.file_stem().unwrap_or_default().to_string_lossy()));
+            }
             Msg::Found(uid, f) => {
                 if self.panel.song == Some(uid) {
                     self.panel.set_found(*f);
@@ -1935,8 +2040,10 @@ impl ApplicationHandler<Msg> for App {
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorMoved { position: p, .. } => {
                 self.mouse = (p.x as f32 / self.scale as f32, p.y as f32 / self.scale as f32);
+                self.mouse_inside = true;
                 self.drag();
             }
+            WindowEvent::CursorLeft { .. } => self.mouse_inside = false,
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => match state {
                 ElementState::Pressed => self.press(),
                 ElementState::Released => self.release(),
@@ -1955,6 +2062,7 @@ impl ApplicationHandler<Msg> for App {
                     }
                     self.row_menu(i);
                 }
+                (Some(Hit::Analyzer), _) => self.analyzer_menu(),
                 (Some(_), _) => self.main_menu(),
                 _ => {}
             },
@@ -2000,6 +2108,10 @@ impl ApplicationHandler<Msg> for App {
         let now = Instant::now();
         if now >= self.next_tick {
             self.audio_events();
+            if self.pressed == Some(Hit::Vis) && now - self.pressed_at > LONG_PRESS && self.hit() == Some(Hit::Vis) {
+                self.pressed = None;
+                self.toggle_analyzer();
+            }
             if self.ab.is_some_and(|ab| self.mode == Mode::Stop || self.queue.current().map(|i| i.uid) != Some(ab.0)) {
                 self.clear_ab();
             }

@@ -47,6 +47,7 @@ pub enum Hit {
     Drag,
     // Ecualizador (None = preamp)
     EqClose, EqOn, EqPresets, Slider(Option<usize>),
+    Analyzer,
     // Carátula y letra
     LyricsClose, Lyrics,
     // Lista
@@ -59,6 +60,7 @@ pub enum Middle {
     None,
     Eq,
     Lyrics,
+    Analyzer,
 }
 
 /// Qué partes se ven y dónde empieza cada una.
@@ -119,6 +121,7 @@ pub fn draw(c: &mut Sheet, v: &Scene) {
     match v.layout.middle {
         Middle::Eq => draw_eq(c, v, PANEL),
         Middle::Lyrics => draw_lyrics(c, v, PANEL),
+        Middle::Analyzer => c.fill(0, PANEL, W, PANEL, 0),
         Middle::None => {}
     }
     if let Some(h) = v.layout.list {
@@ -476,6 +479,9 @@ pub fn hit(l: Layout, x: i32, y: i32) -> Option<Hit> {
     }
     if y < l.list_y() {
         let y = y - PANEL;
+        if l.middle == Middle::Analyzer {
+            return Some(Hit::Analyzer);
+        }
         if l.middle == Middle::Lyrics {
             let text = x >= LYRICS_X - 2 && x < W - LIST_RIGHT && (LYRICS_Y..LYRICS_Y + LYRICS_H).contains(&y);
             return Some(if x >= W - 13 && y < 14 { Hit::LyricsClose } else if text { Hit::Lyrics } else { Hit::Drag });

@@ -1,6 +1,7 @@
 //! DurAmp Pixel Player para Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod analyzer;
 mod app;
 mod audio;
 mod browse;
@@ -9,6 +10,7 @@ mod library;
 mod lyrics;
 mod media;
 mod panel;
+mod phases;
 mod queue;
 mod skin;
 mod store;
