@@ -1,0 +1,52 @@
+# DurAmp para Windows
+
+Versión de escritorio de DurAmp Pixel Player, escrita en Rust. Usa los mismos skins que la app de Android.
+
+## Compilar
+
+Hace falta [Rust](https://rustup.rs) y Visual Studio Build Tools con "Desarrollo para el escritorio con C++".
+CMake viene con Build Tools, pero tiene que estar en el `PATH` (lo usa la librería de Opus): lo más fácil es abrir
+"Developer PowerShell for VS 2022".
+
+```powershell
+cd windows
+cargo run --release
+```
+
+El programa queda en `target\release\duramp.exe`. Si la ruta del repositorio es muy larga, conviene poner
+`CARGO_TARGET_DIR` en una carpeta corta.
+
+Pruebas: `cargo test`. Con música propia: `$env:DURAMP_MUSIC="C:\Musica"; cargo test real_files -- --ignored --nocapture`
+
+## Teclas
+
+| Tecla | Acción |
+|---|---|
+| `Z` `X` `C` `V` `B` | Anterior, reproducir, pausa, detener, siguiente |
+| `Espacio` | Reproducir / pausa |
+| `←` `→` | Retroceder / avanzar 5 s |
+| `Ctrl`+`↑` `↓`, rueda sobre la ventana principal | Volumen |
+| `S` / `R` | Aleatorio / repetir |
+| `L` / `Mayús`+`L` | Abrir archivos / carpeta |
+| `Entre`, `Supr`, `Ctrl`+`A` | Reproducir, quitar, seleccionar todo |
+
+Doble clic en el balance o en una banda del EQ la devuelve al centro. La esquina inferior derecha cambia el alto de la lista.
+
+## Código
+
+| Archivo | Qué hace | En Android |
+|---|---|---|
+| `app.rs` | Ventana, ratón, teclado y menús | `MainActivity` |
+| `view.rs` | Dibujo de las tres partes y sus zonas | `SkinView`, `EqView`, `PlaylistFrame` |
+| `skin.rs` | Lectura de `.wsz` y lienzo de píxeles | `Skin` |
+| `audio.rs` | Decodificación, remuestreo y salida | Media3 |
+| `eq.rs` / `vis.rs` | Ecualizador / visualizador | `EqProcessor` / `Vis`, `VisTap` |
+| `queue.rs` | Lista, aleatorio y repetición | Media3 |
+| `tags.rs`, `text.rs`, `store.rs`, `win.rs` | Etiquetas, texto, ajustes y menús de Windows | |
+
+Los ajustes, la lista y los skins importados se guardan en `%APPDATA%\DurAmp` (o en la carpeta de `DURAMP_DATA`).
+
+## Pendiente
+
+Biblioteca con búsqueda y favoritos, letras y carátula, repetición A-B, analizador Seven Phases, teclas multimedia,
+instancia única, asociación de archivos e instalador.

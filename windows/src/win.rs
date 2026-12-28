@@ -1,0 +1,71 @@
+//! Lo que se le pide directamente a Windows: menús emergentes e idioma.
+
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+pub enum Menu<T> {
+    Item(String, T),
+    Check(String, bool, T),
+    Sub(String, Vec<Menu<T>>),
+    Sep,
+}
+
+pub fn spanish() -> bool {
+    static ES: OnceLock<bool> = OnceLock::new();
+    *ES.get_or_init(|| unsafe { GetUserDefaultUILanguage() } & 0x3FF == 0x0A)
+}
+
+/// Límites verticales de la pantalla donde está la ventana, sin la barra de tareas.
+pub fn work_area(hwnd: isize) -> Option<(i32, i32)> {
+    unsafe {
+        let mut i: MONITORINFO = std::mem::zeroed();
+        i.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let m = MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST);
+        (GetMonitorInfoW(m, &mut i) != 0).then_some((i.rcWork.top, i.rcWork.bottom))
+    }
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.replace('&', "&&").encode_utf16().chain([0]).collect()
+}
+
+/// Muestra el menú junto al puntero y espera la elección.
+pub fn popup<T: Clone>(hwnd: isize, menu: &[Menu<T>]) -> Option<T> {
+    fn build<T: Clone>(menu: &[Menu<T>], out: &mut Vec<T>) -> HMENU {
+        unsafe {
+            let m = CreatePopupMenu();
+            for e in menu {
+                match e {
+                    Menu::Item(s, v) | Menu::Check(s, _, v) => {
+                        out.push(v.clone());
+                        let on = matches!(e, Menu::Check(_, true, _));
+                        AppendMenuW(m, MF_STRING | if on { MF_CHECKED } else { 0 }, out.len(), wide(s).as_ptr());
+                    }
+                    Menu::Sub(s, v) => {
+                        let sub = build(v, out);
+                        AppendMenuW(m, MF_POPUP, sub as usize, wide(s).as_ptr());
+                    }
+                    Menu::Sep => {
+                        AppendMenuW(m, MF_SEPARATOR, 0, std::ptr::null());
+                    }
+                }
+            }
+            m
+        }
+    }
+    let mut values = Vec::new();
+    let m = build(menu, &mut values);
+    let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
+    let pick = unsafe {
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        SetForegroundWindow(hwnd);
+        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, std::ptr::null());
+        DestroyMenu(m); // incluye los submenús
+        r
+    };
+    values.into_iter().nth((pick as usize).checked_sub(1)?)
+}
