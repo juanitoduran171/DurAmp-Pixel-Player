@@ -32,6 +32,8 @@ pub struct Settings {
     /// Pestaña abierta
     pub tab: u8,
     pub on_top: bool,
+    /// Vista previa en la barra de tareas: 0 carátula, 1 visualizador, 2 la ventana
+    pub preview: u8,
     pub window: Option<(i32, i32)>,
     pub current: Option<usize>,
     pub position_ms: u64,
@@ -58,6 +60,7 @@ impl Default for Settings {
             list_h: 232,
             tab: 0,
             on_top: false,
+            preview: 0,
             window: None,
             current: None,
             position_ms: 0,

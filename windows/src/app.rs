@@ -60,6 +60,8 @@ pub enum Msg {
     /// None = sin cambios, o la carpeta no está disponible
     Scanned(Option<Box<Library>>),
     Key(media::Key),
+    /// Windows quiere la imagen de la barra de tareas
+    Preview(taskbar::Ask),
     /// Letra y carátula de la canción con este uid
     Found(u64, Box<Found>),
     /// Dónde guardar el preset del analizador
@@ -89,6 +91,7 @@ enum Cmd {
     OpenFolder(Add),
     Scale(u32),
     OnTop,
+    Preview(u8),
     Skin(String),
     ImportSkin,
     /// Integrar (o quitar) estas extensiones en Windows
@@ -119,6 +122,10 @@ enum Cmd {
     /// Abre este artista en su pestaña
     Artist(String),
 }
+
+/// Valores de `set.preview`; cualquier otro es la ventana tal cual
+const COVER: u8 = 0;
+const VISUALIZER: u8 = 1;
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
@@ -185,6 +192,9 @@ pub struct App {
     away: bool,
     media: Option<Media>,
     taskbar: Option<Taskbar>,
+    /// Visualizador de la barra de tareas, aparte del de la ventana, y cuándo lo pidió Windows por última vez
+    mini: Vis,
+    mini_at: Option<Instant>,
     media_seen: Option<(u64, Mode, u64)>,
 
     panel: Panel,
@@ -275,6 +285,8 @@ impl App {
             away: false,
             media: None,
             taskbar: None,
+            mini: Vis::new(),
+            mini_at: None,
             media_seen: None,
             set,
         };
@@ -520,6 +532,7 @@ impl App {
             self.skin = s;
             self.panel.touch();
             self.set.skin = name;
+            self.refresh_cover(); // la nota de "sin carátula" lleva sus colores
             self.rows_dirty = true;
         }
     }
@@ -582,6 +595,8 @@ impl App {
             types.push(Menu::Sep);
             types.push(Menu::Item(tr("Elegir como predeterminado…", "Set as default…").into(), Cmd::DefaultApps));
         }
+        let preview = [tr("Carátula", "Album cover"), tr("Visualizador", "Visualizer"), tr("Ventana", "Window")];
+        let preview = (0..).zip(preview).map(|(i, n)| Menu::Check(n.into(), i == self.set.preview, Cmd::Preview(i))).collect();
         self.menu(vec![
             Menu::Item(tr("Abrir archivos…\tL", "Open files…\tL").into(), Cmd::OpenFiles(Add::Play)),
             Menu::Item(tr("Abrir carpeta…\tMayús+L", "Open folder…\tShift+L").into(), Cmd::OpenFolder(Add::Play)),
@@ -594,6 +609,7 @@ impl App {
             Menu::Sub("Skins".into(), sk),
             Menu::Sub(tr("Tamaño", "Size").into(), sizes),
             Menu::Check(tr("Siempre visible", "Always on top").into(), self.set.on_top, Cmd::OnTop),
+            Menu::Sub(tr("Vista previa en la barra", "Taskbar preview").into(), preview),
             Menu::Sep,
             Menu::Sub(tr("Tipos de archivo", "File types").into(), types),
             Menu::Item(tr("Acerca de…", "About…").into(), Cmd::About),
@@ -837,7 +853,74 @@ impl App {
         let Some(t) = &self.taskbar else { return };
         let song = self.queue.current();
         let favorite = song.is_some_and(|i| self.me.is_favorite(&i.path));
-        t.show(taskbar::State { song: song.is_some(), playing: self.mode == Mode::Play, favorite });
+        let changed = t.show(taskbar::State { song: song.is_some(), playing: self.mode == Mode::Play, favorite });
+        // Mientras se ve, Windows la vuelve a pedir cada vez; al dejar de pedirla, se para
+        let watched = self.mini_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        if self.set.preview == VISUALIZER && (changed || watched) {
+            t.refresh();
+        }
+    }
+
+    fn apply_preview(&self) {
+        if let Some(t) = &self.taskbar {
+            t.set_custom(self.set.preview <= VISUALIZER);
+        }
+    }
+
+    /// Windows pide la imagen; también con la ventana minimizada.
+    fn preview(&mut self, ask: taskbar::Ask) {
+        let image = match ask {
+            taskbar::Ask::Key(k) => return self.media_key(k),
+            taskbar::Ask::Thumb(w, h) if self.set.preview == VISUALIZER => {
+                self.mini_at = Some(Instant::now());
+                // Apagado en la ventana, aquí se pidió igual
+                let mode = match vis::Mode::from_u8(self.set.vis) {
+                    vis::Mode::Off => vis::Mode::Spectrum,
+                    m => m,
+                };
+                let mut samples = [0.0; vis::N];
+                let rate = if self.mode == Mode::Play { self.audio.read_tap(&mut samples) } else { None };
+                self.mini.update(mode, rate.map(|_| &samples), rate.unwrap_or(44100), &self.skin.vis_colors);
+                vis::enlarge(&self.mini.sheet, (w, h))
+            }
+            taskbar::Ask::Thumb(w, h) => self.panel.cover((w, h), &mut self.text, &self.skin),
+            taskbar::Ask::Peek => {
+                self.redraw();
+                let size = self.size();
+                let mut s = Sheet::new(size.width as usize, size.height as usize);
+                self.compose(&mut s.px, s.w, s.h, (0, s.h));
+                if let Some(t) = &self.taskbar {
+                    t.peek(&s);
+                }
+                return;
+            }
+        };
+        if let Some(t) = &self.taskbar {
+            t.thumb(&image);
+        }
+    }
+
+    /// Pide la carátula y la letra de la canción actual, si se van a ver.
+    fn find_panel(&mut self) {
+        if self.layout().middle != Middle::Lyrics && self.set.preview != COVER {
+            return;
+        }
+        let it = self.queue.current();
+        if self.panel.song != it.map(|i| i.uid) {
+            let had = self.panel.has_cover();
+            self.panel.set_song(it.map(|i| i.uid));
+            if let Some(i) = it {
+                let _ = self.finder.send((i.uid, i.path.clone()));
+            } else if had {
+                self.refresh_cover();
+            }
+        }
+    }
+
+    fn refresh_cover(&self) {
+        if let Some(t) = self.taskbar.as_ref().filter(|_| self.set.preview == COVER) {
+            t.refresh();
+        }
     }
 
     fn media_key(&mut self, k: media::Key) {
@@ -885,6 +968,10 @@ impl App {
             Cmd::OnTop => {
                 self.set.on_top = !self.set.on_top;
                 self.apply_on_top();
+            }
+            Cmd::Preview(n) => {
+                self.set.preview = n;
+                self.apply_preview();
             }
             Cmd::Skin(n) => self.use_skin(n),
             Cmd::Types(t, on) => {
@@ -1082,13 +1169,8 @@ impl App {
         if self.layout().middle != Middle::Lyrics {
             return (false, false);
         }
+        self.find_panel();
         let it = self.queue.current();
-        if self.panel.song != it.map(|i| i.uid) {
-            self.panel.set_song(it.map(|i| i.uid));
-            if let Some(i) = it {
-                let _ = self.finder.send((i.uid, i.path.clone()));
-            }
-        }
         self.panel.set_names(it.map_or("DurAmp", |i| &i.title), it.map_or("", |i| &i.artist));
         let pos = (self.mode != Mode::Stop).then(|| self.audio.position_ms());
         self.panel.tick(&mut self.text, self.scale, view::lyrics_w(&self.skin), pos, dt.min(0.1))
@@ -1996,7 +2078,8 @@ impl ApplicationHandler<Msg> for App {
         let proxy = self.proxy.clone();
         self.media = self.hwnd().and_then(|h| Media::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
         let proxy = self.proxy.clone();
-        self.taskbar = self.hwnd().and_then(|h| Taskbar::new(h, move |k| drop(proxy.send_event(Msg::Key(k)))));
+        self.taskbar = self.hwnd().and_then(|h| Taskbar::new(h, move |a| drop(proxy.send_event(Msg::Preview(a)))));
+        self.apply_preview();
         self.scan(None);
 
         if let Some(h) = self.hwnd() {
@@ -2077,6 +2160,7 @@ impl ApplicationHandler<Msg> for App {
             }
             Msg::Scanned(l) => self.scanned(l),
             Msg::Key(k) => self.media_key(k),
+            Msg::Preview(a) => self.preview(a),
             Msg::Open(paths, at) => {
                 if let Some(w) = &self.window {
                     w.set_minimized(false);
@@ -2109,6 +2193,7 @@ impl ApplicationHandler<Msg> for App {
             Msg::Found(uid, f) => {
                 if self.panel.song == Some(uid) {
                     self.panel.set_found(*f);
+                    self.refresh_cover();
                 }
             }
         }
@@ -2211,8 +2296,10 @@ impl ApplicationHandler<Msg> for App {
                 self.clear_ab();
             }
             self.update_media();
+            self.find_panel();
             self.update_taskbar();
             let busy = !self.minimized && self.redraw();
+            let busy = busy || self.set.preview == VISUALIZER && self.mini_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
             self.next_tick = now + Duration::from_millis(if busy { 33 } else { 110 });
         }
         el.set_control_flow(ControlFlow::WaitUntil(self.next_tick));

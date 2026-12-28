@@ -2,7 +2,7 @@
 //! Traducción de LyricsView: resalta la línea que suena y se desplaza sola.
 
 use crate::lyrics::{Found, Lyrics};
-use crate::skin::Skin;
+use crate::skin::{Sheet, Skin};
 use crate::text::{blend, Target, Text};
 use crate::tr;
 use crate::view::{ART, LYRICS_H, LYRICS_X, LYRICS_Y};
@@ -205,6 +205,33 @@ impl Panel {
         t.clip = full;
     }
 
+    pub fn has_cover(&self) -> bool {
+        self.found.cover.is_some()
+    }
+
+    /// Solo la carátula, lo más grande que quepa. Si no hay, una nota.
+    pub fn cover(&self, max: (u32, u32), text: &mut Text, skin: &Skin) -> Sheet {
+        let c = &skin.panel;
+        let Some(i) = &self.found.cover else {
+            let side = max.0.min(max.1).max(1) as usize;
+            let mut s = Sheet::new(side, side);
+            s.px.fill(c.art_bg);
+            let size = side as f32 * 0.6;
+            let w = text.width("♪", size);
+            let mut t = Target { px: &mut s.px, w: side, clip: (0, 0, side as i32, side as i32) };
+            text.draw(&mut t, "♪", (side as f32 - w) / 2.0, (side as f32 * 0.68) as i32, size, blend(c.art_bg, c.normal, 160));
+            return s;
+        };
+        let f = (max.0 as f32 / i.width() as f32).min(max.1 as f32 / i.height() as f32);
+        let px = |n: u32, max: u32| ((n as f32 * f).round() as u32).clamp(1, max.max(1));
+        let a = image::imageops::resize(i, px(i.width(), max.0), px(i.height(), max.1), FilterType::Triangle);
+        let mut s = Sheet::new(a.width() as usize, a.height() as usize);
+        for (d, p) in s.px.iter_mut().zip(a.pixels()) {
+            *d = blend(c.art_bg, u32::from_be_bytes([0, p[0], p[1], p[2]]), p[3] as u32);
+        }
+        s
+    }
+
     fn draw_cover(&mut self, t: &mut Target, text: &mut Text, skin: &Skin, y0: i32) {
         let (k, c) = (self.fit.0, skin.panel);
         let (x, y, side) = (ART.0 * k, (y0 + ART.1) * k, ART.2 * k);
@@ -273,6 +300,22 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_alone_keeps_its_shape() {
+        let (mut text, skin) = (Text::default(), Skin::bundled(0));
+        let mut p = Panel::default();
+        let s = p.cover((200, 120), &mut text, &skin);
+        assert_eq!((s.w, s.h), (120, 120));
+        assert!(s.px.iter().any(|&c| c != skin.panel.art_bg), "falta la nota");
+        for (size, want) in [((500, 500), (120, 120)), ((40, 20), (200, 100)), ((10, 900), (1, 120))] {
+            let red = RgbaImage::from_pixel(size.0, size.1, image::Rgba([255, 0, 0, 255]));
+            p.set_found(Found { cover: Some(red), ..Found::default() });
+            let s = p.cover((200, 120), &mut text, &skin);
+            assert_eq!((s.w, s.h), want);
+            assert!(s.px.iter().all(|&c| c == 0xFF0000));
+        }
+    }
 
     #[test]
     fn follows_the_song_and_seeks_by_line() {

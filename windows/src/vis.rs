@@ -174,9 +174,33 @@ fn spectrum(samples: &[f32; N], rate: u32) -> [f32; BARS] {
     out
 }
 
+/// Amplía el visualizador a píxeles nítidos, lo más grande que quepa. Más alto que ancho: en la ventana es muy chato.
+pub fn enlarge(s: &Sheet, max: (u32, u32)) -> Sheet {
+    let kx = (max.0 as usize / s.w).max(1);
+    let ky = (max.1 as usize / s.h).clamp(1, kx * 2);
+    let mut out = Sheet::new(s.w * kx, s.h * ky);
+    let w = out.w;
+    for (i, d) in out.px.iter_mut().enumerate() {
+        *d = s.px[i / w / ky * s.w + i % w / kx];
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enlarged_keeps_the_pixels_and_fits() {
+        let mut s = Sheet::new(W, H);
+        s.px.iter_mut().enumerate().for_each(|(i, p)| *p = i as u32);
+        for max in [(200, 120), (250, 150), (400, 60)] {
+            let b = enlarge(&s, max);
+            assert!(b.w <= max.0 as usize && b.h <= max.1 as usize && b.w % W == 0 && b.h % H == 0, "{} x {}", b.w, b.h);
+            assert_eq!((b.px[0], *b.px.last().unwrap()), (0, (W * H - 1) as u32));
+            assert_eq!(b.px[b.w - 1], W as u32 - 1);
+        }
+    }
 
     #[test]
     fn a_tone_lights_its_own_bar() {

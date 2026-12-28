@@ -90,7 +90,7 @@ los picos y los promedios; clic derecho abre los presets, los ajustes y los colo
 | `phases.rs` / `analyzer.rs` | Motor de Seven Phases / su panel | `SevenPhases`, `AnaTap` / `AnalyzerView` |
 | `assoc.rs` / `types.rs` | Integración de extensiones en Windows / su lista | |
 | `single.rs` | Una sola ventana: pasa los archivos al DurAmp ya abierto | |
-| `taskbar.rs` | Botones en la vista previa de la barra de tareas | |
+| `taskbar.rs` | Vista previa de la barra de tareas: botones, y carátula o visualizador | |
 | `media.rs` | Teclas multimedia y panel de Windows | Media3 |
 | `tags.rs`, `text.rs`, `store.rs`, `win.rs` | Etiquetas, texto, ajustes y menús de Windows | |
 
