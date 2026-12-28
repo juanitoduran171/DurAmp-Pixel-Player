@@ -100,6 +100,8 @@ pub struct Scene<'a> {
     pub shuffle: bool,
     pub repeat: bool,
     pub pressed: Option<Hit>,
+    /// Repetición A-B, en fracción de la canción
+    pub ab: Option<(f32, Option<f32>)>,
     pub seek: Option<f32>, // mientras se arrastra la barra
     pub vis: Option<&'a Sheet>,
     pub totals: &'a str,
@@ -201,6 +203,15 @@ fn draw_main(c: &mut Sheet, v: &Scene) {
     if v.mode != Mode::Stop && v.dur_ms > 0 {
         let f = v.seek.unwrap_or((v.pos_ms as f32 / v.dur_ms as f32).min(1.0));
         put(c, s, "posbar", if v.seek.is_some() { 278 } else { 248 }, 0, 29, 10, 16 + (f * 219.0).round() as i32, 72);
+        let (a, b) = v.ab.map_or((None, None), |ab| (Some(ab.0), ab.1));
+        for (f, dir) in [(a, 1), (b, -1)] {
+            let Some(f) = f else { continue };
+            // Corchetes: [ en A y ] en B
+            let x = 30 + (f.min(1.0) * 219.0).round() as i32;
+            c.fill(x, 72, 1, 10, s.current);
+            c.fill(x + dir, 72, 1, 1, s.current);
+            c.fill(x + dir, 81, 1, 1, s.current);
+        }
     }
 
     for (hit, sx, w, h, x, y) in [

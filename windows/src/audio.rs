@@ -44,6 +44,8 @@ struct Mark {
     base_ms: u64,
     id: u64,
     info: Info,
+    /// Otra vuelta de la repetición A-B: no es una canción nueva
+    again: bool,
 }
 
 #[derive(Default)]
@@ -82,7 +84,22 @@ struct Shared {
     tap: Mutex<Tap>,
     /// (después de cuál, id, archivo)
     next: Mutex<Option<(u64, u64, PathBuf)>>,
+    /// Repetición A-B: canción, inicio y final en ms
+    ab: Mutex<Option<(u64, u64, u64)>>,
     device_lost: AtomicBool,
+}
+
+/// Cuadros que se suavizan a cada lado del salto de B a A, para que no chasquee
+const SEAM: usize = 144;
+
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    /// Reemplaza lo que suena
+    Now,
+    /// A continuación, como otra canción
+    Next,
+    /// A continuación, otra vuelta de la misma
+    Again,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -108,6 +125,7 @@ impl Audio {
             eq,
             tap: Mutex::new(Tap::new()),
             next: Mutex::new(None),
+            ab: Mutex::new(None),
             device_lost: AtomicBool::new(false),
         });
         let (tx, rx) = channel();
@@ -123,7 +141,7 @@ impl Audio {
         b.events.clear();
         // Si es un salto, los datos de la canción siguen visibles mientras se busca la posición
         let info = b.cur.as_ref().filter(|m| m.id == id).map_or(Info::default(), |m| m.info);
-        b.flush(Some(Mark { at: 0, base_ms: at_ms, id, info }));
+        b.flush(Some(Mark { at: 0, base_ms: at_ms, id, info, again: false }));
         let _ = self.tx.send(Cmd::Load { gen: b.gen, id, path: path.into(), at_ms });
     }
 
@@ -143,6 +161,12 @@ impl Audio {
     /// Qué canción sigue a `after`; se empieza a decodificar antes de que termine.
     pub fn set_next(&self, after: u64, next: Option<(u64, PathBuf)>) {
         *lock(&self.sh.next) = next.map(|(id, p)| (after, id, p));
+    }
+
+    /// Repite entre dos momentos (ms) de una canción. Vale para lo que se decodifique desde ahora:
+    /// después hay que llamar a `load`.
+    pub fn set_ab(&self, ab: Option<(u64, u64, u64)>) {
+        *lock(&self.sh.ab) = ab;
     }
 
     /// 0..1, lineal en la pantalla; al oído se aplica al cuadrado.
@@ -212,8 +236,10 @@ impl Output {
             }
             while b.marks.front().is_some_and(|m| m.at <= b.played) {
                 let m = b.marks.pop_front().unwrap();
-                let e = (b.gen, Event::Started(m.id));
-                b.events.push(e);
+                if !m.again {
+                    let e = (b.gen, Event::Started(m.id));
+                    b.events.push(e);
+                }
                 b.cur = Some(m);
             }
         }
@@ -315,7 +341,7 @@ impl Engine {
                     self.ended = false;
                     // Al arrastrar la barra llegan varias órdenes seguidas: solo importa la última
                     if lock(&self.sh.buf).gen == gen {
-                        self.open(at_ms, true);
+                        self.open(at_ms, How::Now);
                     }
                     continue;
                 }
@@ -372,10 +398,10 @@ impl Engine {
             if self.ended || cur.is_none() {
                 lock(&self.sh.buf).rate = self.rate();
             } else if cur == Some(self.id) {
-                self.open(pos, true);
+                self.open(pos, How::Now);
             } else {
                 // Ya se estaba decodificando la siguiente: se pasa directo a ella
-                self.open(0, true);
+                self.open(0, How::Now);
                 let mut b = lock(&self.sh.buf);
                 if b.gen == self.gen {
                     let e = (self.gen, Event::Started(self.id));
@@ -385,24 +411,25 @@ impl Engine {
         }
     }
 
-    /// Abre `self.path`. Con `now` reemplaza lo que suena; si no, se encola a continuación.
-    fn open(&mut self, at_ms: u64, now: bool) {
+    /// Abre `self.path`.
+    fn open(&mut self, at_ms: u64, how: How) {
         self.eof = false;
         self.dec = None;
         let rate = self.rate();
         match Source::open(&self.path, rate, at_ms) {
-            Ok(src) => {
+            Ok(mut src) => {
                 let mut b = lock(&self.sh.buf);
                 if b.gen != self.gen {
                     return;
                 }
                 let info = src.info;
-                if now {
+                if how == How::Now {
                     b.rate = rate;
-                    b.flush(Some(Mark { at: 0, base_ms: at_ms, id: self.id, info }));
+                    b.flush(Some(Mark { at: 0, base_ms: at_ms, id: self.id, info, again: false }));
                 } else {
                     let at = b.written;
-                    b.marks.push_back(Mark { at, base_ms: 0, id: self.id, info });
+                    b.marks.push_back(Mark { at, base_ms: at_ms, id: self.id, info, again: how == How::Again });
+                    src.fade_in = if how == How::Again { SEAM } else { 0 };
                 }
                 self.dec = Some(src);
             }
@@ -419,7 +446,26 @@ impl Engine {
 
     fn decode(&mut self, out: &mut Vec<Frame>) {
         out.clear();
-        let more = self.dec.as_mut().unwrap().read(out);
+        let ab = lock(&self.sh.ab).filter(|ab| ab.0 == self.id);
+        let end = ab.map(|ab| ab.2 * self.rate() as u64 / 1000);
+        let src = self.dec.as_mut().unwrap();
+        let more = src.read(out);
+        // Llegó a B (o al final del archivo, si B quedó muy cerca)
+        let mut again = false;
+        if let Some(end) = end.filter(|&e| src.pos <= e) {
+            again = src.pos + out.len() as u64 >= end;
+            if again {
+                out.truncate((end - src.pos) as usize);
+            }
+            again |= !more && src.produced > 0;
+        }
+        src.pos += out.len() as u64;
+        let faded = src.fade_in.min(out.len());
+        for f in &mut out[..faded] {
+            let k = 1.0 - src.fade_in as f32 / SEAM as f32;
+            *f = [f[0] * k, f[1] * k];
+            src.fade_in -= 1;
+        }
         {
             let mut b = lock(&self.sh.buf);
             if b.gen != self.gen {
@@ -427,6 +473,16 @@ impl Engine {
             }
             b.q.extend(out.iter());
             b.written += out.len() as u64;
+            if again {
+                for (i, f) in b.q.iter_mut().rev().take(SEAM).enumerate() {
+                    let k = i as f32 / SEAM as f32;
+                    *f = [f[0] * k, f[1] * k];
+                }
+            }
+        }
+        if again {
+            self.open(ab.unwrap().1, How::Again);
+            return;
         }
         if !more {
             if self.dec.as_ref().unwrap().produced == 0 {
@@ -445,7 +501,7 @@ impl Engine {
         };
         if let Some((_, id, path)) = next {
             let prev = (std::mem::replace(&mut self.id, id), std::mem::replace(&mut self.path, path));
-            self.open(0, false);
+            self.open(0, How::Next);
             if self.dec.is_none() && self.ended {
                 // Archivo dañado: la actual sigue sonando hasta el final mientras llega otra candidata
                 (self.id, self.path) = prev;
@@ -474,6 +530,9 @@ struct Source {
     frames: Vec<Frame>,
     info: Info,
     produced: u64,
+    /// Cuadro de la salida por el que va, contado desde el principio de la canción
+    pos: u64,
+    fade_in: usize,
 }
 
 fn codecs() -> &'static CodecRegistry {
@@ -518,7 +577,7 @@ impl Source {
             skip_to = Some(to.required_ts);
         }
         let info = Info { channels: p.channels.map_or(2, |c| c.count() as u32), rate, duration_ms };
-        Ok(Source { format, dec, track, tb, skip_to, sbuf: None, rs: None, out_rate, frames: Vec::new(), info, produced: 0 })
+        Ok(Source { format, dec, track, tb, skip_to, sbuf: None, rs: None, out_rate, frames: Vec::new(), info, produced: 0, pos: at_ms * out_rate as u64 / 1000, fade_in: 0 })
     }
 
     /// Decodifica un paquete. Falso al llegar al final.
@@ -821,36 +880,72 @@ mod tests {
     fn plays_two_songs_without_a_gap() {
         let tone = sine(480.0, 48000, 48000);
         let (a, b) = (wav("a", 48000, &tone[..30000]), wav("b", 48000, &tone[30000..]));
+        let (got, ev, pos) = play(&a, 0, Some((1, 2, b.clone())), None, usize::MAX);
+        assert_eq!(ev, [Event::Started(2), Event::Ended]);
+        assert_eq!(got.len(), 48000);
+        for i in 1000..48000 {
+            assert!((got[i][0] - tone[i][0]).abs() < 1e-3, "cuadro {i}");
+        }
+        assert_eq!(pos, 375);
+        std::fs::remove_file(a).unwrap();
+        std::fs::remove_file(b).unwrap();
+    }
+
+    #[test]
+    fn repeats_from_a_to_b() {
+        for (rate, name) in [(48000, "ab48"), (44100, "ab44")] {
+            // Rampa: cada momento de la canción tiene un valor distinto
+            let ramp = |ms: f64| (ms / 4000.0) as f32;
+            let frames: Vec<Frame> = (0..rate * 2).map(|i| [ramp(i as f64 * 1000.0 / rate as f64); 2]).collect();
+            let p = wav(name, rate, &frames);
+            // Empieza antes de A (300 ms) y se da dos vueltas y media de 500 a 1200 ms
+            let (got, ev, pos) = play(&p, 300, None, Some((1, 500, 1200)), (900 + 700 + 350) * 48);
+            assert_eq!(ev, []);
+            assert!((849..=851).contains(&pos), "{pos}");
+            for (i, f) in got.iter().enumerate() {
+                let ms = i as f64 / 48.0;
+                let lap = if ms < 900.0 { ms + 300.0 } else { (ms - 900.0) % 700.0 + 500.0 };
+                let seam = ms > 890.0 && ((ms - 900.0).rem_euclid(700.0) < 4.0 || (ms - 900.0).rem_euclid(700.0) > 696.0);
+                if ms > 20.0 && !seam {
+                    assert!((f[0] - ramp(lap)).abs() < 2e-3, "{rate} Hz, {ms} ms: {} en vez de {}", f[0], ramp(lap));
+                }
+            }
+            // Las uniones bajan a cero, sin saltos
+            let jump = got[1000..].windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max);
+            assert!(jump < 0.01, "{jump}");
+            // B más allá del final: también da la vuelta. En otra canción no se aplica.
+            assert_eq!(play(&p, 1500, None, Some((1, 1500, 2100)), 1200 * 48).1, []);
+            assert_eq!(play(&p, 1500, None, Some((9, 500, 1200)), usize::MAX).1, [Event::Ended]);
+            std::fs::remove_file(p).unwrap();
+        }
+    }
+
+    fn play(a: &Path, at_ms: u64, next: Option<(u64, u64, PathBuf)>, ab: Option<(u64, u64, u64)>, max: usize) -> (Vec<Frame>, Vec<Event>, u64) {
         let sh = Arc::new(Shared {
             buf: Mutex::new(Buf { rate: 48000, ..Default::default() }),
             playing: AtomicBool::new(true),
             volume: AtomicU32::new(1f32.to_bits()),
             eq: Default::default(),
             tap: Mutex::new(Tap::new()),
-            next: Mutex::new(Some((1, 2, b.clone()))),
+            next: Mutex::new(next),
+            ab: Mutex::new(ab),
             device_lost: AtomicBool::new(false),
         });
         let (_tx, rx) = channel();
         let mut e = Engine::new(sh.clone(), rx);
-        (e.id, e.path, e.ended) = (1, a.clone(), false);
-        e.open(0, true);
+        (e.id, e.path, e.ended) = (1, a.into(), false);
+        e.open(at_ms, How::Now);
         let mut o = Output::new(sh.clone(), 48000);
         let (mut got, mut tmp) = (Vec::new(), Vec::new());
-        while !e.ended {
+        while !e.ended && got.len() < max {
             let buffered = lock(&sh.buf).q.len(); // aparte: at_end también toma el candado
             if e.dec.is_some() { e.decode(&mut tmp) } else { e.at_end(buffered) }
-            let n = lock(&sh.buf).q.len().min(480);
+            let n = lock(&sh.buf).q.len().min(480).min(max - got.len());
             o.fill(n);
             got.extend_from_slice(&o.frames);
         }
         let ev: Vec<Event> = lock(&sh.buf).events.drain(..).map(|e| e.1).collect();
-        assert_eq!(ev, [Event::Started(2), Event::Ended]);
-        assert_eq!(got.len(), 48000);
-        for i in 1000..48000 {
-            assert!((got[i][0] - tone[i][0]).abs() < 1e-3, "cuadro {i}");
-        }
-        assert_eq!(lock(&sh.buf).position(), 375);
-        std::fs::remove_file(a).unwrap();
-        std::fs::remove_file(b).unwrap();
+        let pos = lock(&sh.buf).position();
+        (got, ev, pos)
     }
 }

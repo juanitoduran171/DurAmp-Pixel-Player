@@ -59,6 +59,7 @@ enum Tab {
     Heart,
     View(View),
     More,
+    Ab,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -164,6 +165,8 @@ pub struct App {
     media_seen: Option<(u64, Mode, u64)>,
 
     panel: Panel,
+    /// Repetición A-B: canción, inicio y, si ya se marcó, final (ms)
+    ab: Option<(u64, u64, Option<u64>)>,
     finder: Sender<(u64, PathBuf)>,
     drawn_at: Instant,
 }
@@ -186,6 +189,7 @@ impl App {
             scan: start_scanner(proxy.clone()),
             finder: start_finder(proxy.clone()),
             panel: Panel::default(),
+            ab: None,
             drawn_at: now,
             proxy,
             args,
@@ -314,9 +318,49 @@ impl App {
     fn seek_to(&mut self, ms: u64) {
         if let (Some(i), true) = (self.queue.cur, self.mode != Mode::Stop) {
             let it = &self.queue.items[i];
+            // Repitiendo A-B no se puede pasar de B
+            let ms = match self.ab {
+                Some((uid, a, Some(b))) if uid == it.uid && ms >= b => a,
+                _ => ms,
+            };
             self.audio.load(it.uid, &it.path, ms.min(self.duration().saturating_sub(200)));
             self.media_seen = None; // que Windows muestre la posición nueva
         }
+    }
+
+    /// Primera vez marca A, la segunda marca B y repite, la tercera lo quita.
+    fn press_ab(&mut self) {
+        let Some(uid) = self.queue.current().map(|i| i.uid).filter(|_| self.mode != Mode::Stop) else {
+            self.say(tr("Primero reproduce una canción", "Play a song first").into());
+            return;
+        };
+        let pos = self.audio.position_ms();
+        match self.ab {
+            Some((_, a, None)) if pos < a + 500 => self.say(tr("A-B: el final debe ir después de A", "A-B: end must be after A").into()),
+            Some((_, a, None)) => {
+                self.ab = Some((uid, a, Some(pos)));
+                self.audio.set_ab(Some((uid, a, pos)));
+                self.seek_to(a);
+                self.say(format!("A-B: {} {} {}", clock(a), tr("a", "to"), clock(pos)));
+            }
+            Some(_) => {
+                self.clear_ab();
+                // En el búfer ya había otra vuelta: se sigue desde aquí
+                self.seek_to(pos);
+                self.say(tr("A-B: borrado", "A-B: cleared").into());
+            }
+            None => {
+                self.ab = Some((uid, pos, None));
+                self.say(format!("{} {}", tr("A-B: inicio", "A-B: start"), clock(pos)));
+            }
+        }
+        self.rows_dirty = true;
+    }
+
+    fn clear_ab(&mut self) {
+        self.ab = None;
+        self.audio.set_ab(None);
+        self.rows_dirty = true;
     }
 
     fn seek_by(&mut self, delta: i64) {
@@ -705,6 +749,7 @@ impl App {
         let Some(&(.., t)) = self.strip.iter().find(|z| x >= z.0 && x < z.1) else { return };
         match t {
             Tab::Heart => self.heart(),
+            Tab::Ab => self.press_ab(),
             Tab::View(v) => self.show(v),
             Tab::More => self.menu(browse::MORE.iter().map(|&v| Menu::Check(v.name().into(), v == self.view, Cmd::View(v))).collect()),
         }
@@ -1022,7 +1067,7 @@ impl App {
 
         let (lyrics_dirty, lyrics_moving) = self.update_panel();
         let layout = self.layout();
-        let title = self.title();
+        let (title, dur) = (self.title(), self.duration());
         let max = self.max_scroll();
         let mut c = Sheet::new(W as usize, layout.height() as usize);
         view::draw(
@@ -1033,7 +1078,7 @@ impl App {
                 focused: self.focused,
                 mode: self.mode,
                 pos_ms: self.audio.position_ms(),
-                dur_ms: self.duration(),
+                dur_ms: dur,
                 blink: self.mode == Mode::Pause && (self.start.elapsed().as_millis() / 500) % 2 == 1,
                 remaining: self.set.remaining,
                 title: &title,
@@ -1045,6 +1090,7 @@ impl App {
                 shuffle: self.queue.shuffle(),
                 repeat: self.queue.repeat,
                 pressed: self.pressed,
+                ab: self.ab.filter(|_| dur > 0).map(|(_, a, b)| (a as f32 / dur as f32, b.map(|b| b as f32 / dur as f32))),
                 seek: self.seek,
                 vis: shown.then_some(&self.vis.sheet),
                 totals: &self.totals,
@@ -1228,6 +1274,8 @@ impl App {
         let mut tabs = vec![(Tab::Heart, if fav { "♥" } else { "♡" }.to_string()), (Tab::View(View::Search), "🔍".into())];
         tabs.extend(browse::TABS.iter().map(|&v| (Tab::View(v), v.name().to_string())));
         tabs.push((Tab::More, format!("{more} ▾")));
+        let ab = self.ab.map(|ab| ab.2.is_some());
+        tabs.push((Tab::Ab, ab.map_or("A/B", |b| if b { "A-B" } else { "A-…" }).into()));
         let mut size = 11.0 * k as f32;
         let min_pad = 2.0 * k as f32;
         let mut widths: Vec<f32>;
@@ -1247,8 +1295,11 @@ impl App {
                 Tab::Heart => fav,
                 Tab::View(v) => v == self.view,
                 Tab::More => browse::MORE.contains(&self.view),
+                Tab::Ab => ab.is_some(),
             };
-            if on && tab != Tab::Heart {
+            if tab == Tab::Ab && ab != Some(true) {
+                // Con solo A marcado, sin fondo: todavía no repite
+            } else if on && tab != Tab::Heart {
                 fill(t, (x as i32, y0, end as i32, y1), skin.selected_bg);
             }
             self.text.draw(t, &label, x + pad, y0 + (11.0 * k as f32) as i32, size, if on { skin.current } else { skin.normal });
@@ -1636,6 +1687,7 @@ impl App {
                 ("b", _) => self.act(Hit::Next),
                 ("s", _) => self.act(Hit::Shuffle),
                 ("r", _) => self.act(Hit::Repeat),
+                ("a", _) => self.press_ab(),
                 ("k", _) => self.toggle_lyrics(),
                 ("l", _) => self.run(if shift { Cmd::OpenFolder(Add::Play) } else { Cmd::OpenFiles(Add::Play) }),
                 _ => {}
@@ -1948,6 +2000,9 @@ impl ApplicationHandler<Msg> for App {
         let now = Instant::now();
         if now >= self.next_tick {
             self.audio_events();
+            if self.ab.is_some_and(|ab| self.mode == Mode::Stop || self.queue.current().map(|i| i.uid) != Some(ab.0)) {
+                self.clear_ab();
+            }
             self.update_media();
             let busy = !self.minimized && self.redraw();
             self.next_tick = now + Duration::from_millis(if busy { 33 } else { 110 });

@@ -27,6 +27,7 @@ Pruebas: `cargo test`. Con música propia: `$env:DURAMP_MUSIC="C:\Musica"; cargo
 | `←` `→` | Retroceder / avanzar 5 s |
 | `Ctrl`+`↑` `↓`, rueda sobre la ventana principal | Volumen |
 | `S` / `R` | Aleatorio / repetir |
+| `A` | Repetición A-B: marca el inicio, luego el final y por último la quita |
 | `L` / `Mayús`+`L` | Abrir archivos / carpeta |
 | `Entre`, `Supr`, `Ctrl`+`A` | Reproducir, quitar, seleccionar todo |
 | `K` | Mostrar u ocultar la carátula y la letra |
@@ -66,4 +67,4 @@ Los ajustes, la lista, el índice, los favoritos y los skins importados se guard
 
 ## Pendiente
 
-Repetición A-B, analizador Seven Phases, instancia única, asociación de archivos e instalador.
+Analizador Seven Phases, instancia única, asociación de archivos e instalador.
