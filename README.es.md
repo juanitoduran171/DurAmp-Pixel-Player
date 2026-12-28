@@ -4,7 +4,7 @@
 
 # DurAmp Pixel Player
 
-**El reproductor de música para Android con estilo pixel.**<br>
+**El reproductor de música con estilo pixel para Android, y ahora también para Windows.**<br>
 Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con los archivos de música que ya tienes.
 
 [English](README.md) | **Español**
@@ -41,6 +41,45 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 </div>
 
+## DurAmp para Windows
+
+El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bits).
+
+<div align="center">
+
+<img src="images/windows.png" width="42%" alt="DurAmp para Windows con carátula, letra sincronizada y lista"> <img src="images/windows-analyzer.png" width="42%" alt="Analizador de espectro en DurAmp para Windows">
+
+</div>
+
+### Ligero con tu PC
+
+| Reproduciendo música | DurAmp | Reproductor multimedia de Windows 11 |
+|---|---|---|
+| **CPU** | 0,5–1 % | 14 % |
+| **Memoria** | 78 MB | 300 MB |
+
+<sub>Valores del Administrador de tareas en la laptop del autor. No es una prueba de rendimiento formal: cambian según el PC, la biblioteca y lo que haga cada app en ese momento.</sub>
+
+- **Código nativo.** Un solo programa de unos 7 MB, sin motor de navegador ni componentes extra que instalar.
+- **Dibuja solo lo que cambia.** Si solo se mueven el reloj y el visualizador, el resto de la ventana no se toca.
+- **Lee la canción por partes.** Mantiene en memoria cerca de un segundo de audio decodificado, no la pista entera.
+
+### Qué trae
+
+- **Skins clásicos `.wsz`, ecualizador de 10 bandas, letra sincronizada, repetición A/B y el analizador Seven Phases**, como en Android.
+- **Biblioteca** con artistas, géneros, favoritos, recientes y búsqueda, probada con 4200 canciones.
+- **Reproducción sin cortes** entre canciones, teclas multimedia y controles de Windows.
+- **Instalable o portable.** El instalador no pide administrador. La portable guarda todo en su carpeta y encuentra la música de tu USB aunque cambie la letra del disco.
+- **Un icono para cada formato.** Tú eliges qué extensiones integrar.
+
+<div align="center">
+
+<img src="images/windows-icons.png" width="80%" alt="Iconos de archivo para MP3, FLAC, WAV, M4A, AAC, OGG, OGA, OPUS, MP4 y WSZ">
+
+</div>
+
+El instalador y la versión portable aún no están publicados. El [código y los pasos para compilar](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) están en la rama `windows-rust`.
+
 ## Formatos admitidos
 
 | Tipo | Formatos |
@@ -51,7 +90,7 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 El visor muestra los kbps y kHz de cada canción, también en FLAC.
 
-## Instalar
+## Instalar en Android
 
 1. En el teléfono, descarga el `.apk` de la [última versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest). Necesitas Android 8.0 o posterior.
 2. Ábrelo y permite instalar apps desde esa fuente.
