@@ -4,7 +4,7 @@
 
 # DurAmp Pixel Player
 
-**The pixel-style music player for Android.**<br>
+**The pixel-style music player for Android, now also for Windows.**<br>
 Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music files you own.
 
 **English** | [Español](README.es.md)
@@ -41,6 +41,45 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 </div>
 
+## DurAmp for Windows
+
+The same player, rewritten from scratch in **Rust** for Windows 10 and 11 (64-bit).
+
+<div align="center">
+
+<img src="images/windows.png" width="42%" alt="DurAmp for Windows with cover, synced lyrics and playlist"> <img src="images/windows-analyzer.png" width="42%" alt="Spectrum analyzer in DurAmp for Windows">
+
+</div>
+
+### Light on your PC
+
+| Playing music | DurAmp | Windows 11 Media Player |
+|---|---|---|
+| **CPU** | 0.5–1% | 14% |
+| **Memory** | 78 MB | 300 MB |
+
+<sub>Readings from Task Manager on the author's laptop. They are not a formal benchmark: numbers change with your PC, your library and what each app is doing at that moment.</sub>
+
+- **Native code.** One program of about 7 MB, with no browser engine or extra runtime to install.
+- **Draws only what changes.** If just the clock and the visualizer move, the rest of the window is left alone.
+- **Streams the song.** It keeps about one second of decoded audio in memory, not the whole track.
+
+### What it brings
+
+- **Classic `.wsz` skins, 10-band EQ, synced lyrics, A/B repeat and the Seven Phases analyzer**, like on Android.
+- **Library** with artists, genres, favorites, recent and search, tested with 4,200 songs.
+- **Gapless playback** and support for media keys and the Windows media controls.
+- **Installer or portable.** The installer doesn't need administrator rights. The portable version keeps everything in its own folder, and finds the music on your USB drive even if the drive letter changes.
+- **An icon for each format.** Choose which file types to integrate.
+
+<div align="center">
+
+<img src="images/windows-icons.png" width="80%" alt="File icons for MP3, FLAC, WAV, M4A, AAC, OGG, OGA, OPUS, MP4 and WSZ">
+
+</div>
+
+The installer and the portable version are not published yet. The [source code and build steps](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) are in the `windows-rust` branch.
+
 ## Supported formats
 
 | Type | Formats |
@@ -51,7 +90,7 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 The display shows bitrate and sample rate for each song, FLAC included.
 
-## Install
+## Install on Android
 
 1. On your phone, download the `.apk` from the [latest release](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest). You need Android 8.0 or later.
 2. Open it and allow installing apps from that source.
