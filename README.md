@@ -45,6 +45,10 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 The same player, rewritten from scratch in **Rust** for Windows 10 and 11 (64-bit).
 
+**Download:** [installer](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-setup.exe) (4 MB) or [portable version](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-portable.zip) (3 MB). See the [release notes](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.0).
+
+<sub>The files are not digitally signed, so Windows may show "Windows protected your PC". To continue, choose "More info" and then "Run anyway".</sub>
+
 <div align="center">
 
 <img src="images/windows.png" width="42%" alt="DurAmp for Windows with cover, synced lyrics and playlist"> <img src="images/windows-analyzer.png" width="42%" alt="Spectrum analyzer in DurAmp for Windows">
@@ -78,7 +82,7 @@ The same player, rewritten from scratch in **Rust** for Windows 10 and 11 (64-bi
 
 </div>
 
-The installer and the portable version are not published yet. The [source code and build steps](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) are in the `windows-rust` branch.
+The [source code and build steps](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) are in the `windows-rust` branch.
 
 ## Supported formats
 

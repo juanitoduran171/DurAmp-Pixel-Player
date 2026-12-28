@@ -45,6 +45,10 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bits).
 
+**Descargar:** [instalador](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-setup.exe) (4 MB) o [versión portable](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/download/windows-v0.1.0/DurAmp-0.1.0-portable.zip) (3 MB). Mira las [notas de la versión](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.0).
+
+<sub>Los archivos no tienen firma digital, así que Windows puede mostrar "Windows protegió su PC". Para continuar, elige "Más información" y luego "Ejecutar de todas formas".</sub>
+
 <div align="center">
 
 <img src="images/windows.png" width="42%" alt="DurAmp para Windows con carátula, letra sincronizada y lista"> <img src="images/windows-analyzer.png" width="42%" alt="Analizador de espectro en DurAmp para Windows">
@@ -78,7 +82,7 @@ El mismo reproductor, escrito desde cero en **Rust** para Windows 10 y 11 (64 bi
 
 </div>
 
-El instalador y la versión portable aún no están publicados. El [código y los pasos para compilar](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) están en la rama `windows-rust`.
+El [código y los pasos para compilar](https://github.com/juanitoduran171/DurAmp-Pixel-Player/tree/windows-rust/windows) están en la rama `windows-rust`.
 
 ## Formatos admitidos
 
