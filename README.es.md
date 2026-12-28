@@ -9,7 +9,7 @@ Botones de los de antes, ecualizador de 10 bandas y skins clásicos `.wsz`, con 
 
 [English](README.md) | **Español**
 
-[![Descargar](https://img.shields.io/badge/Descargar-%C3%BAltima%20versi%C3%B3n-2EA44F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Cómprame una cerveza por PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20C%C3%B3mprame%20una%20cerveza-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
+[![Descargar Windows](https://img.shields.io/badge/Descargar-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.1) [![Descargar Android](https://img.shields.io/badge/Descargar-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Cómprame una cerveza por PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20C%C3%B3mprame%20una%20cerveza-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
 
 <img src="images/main-es.png" width="30%" alt="Ventana principal con carátula, letra sincronizada y lista"> <img src="images/eq.png" width="30%" alt="Ecualizador de 10 bandas"> <img src="images/analyzer.png" width="30%" alt="Analizador de espectro oculto">
 

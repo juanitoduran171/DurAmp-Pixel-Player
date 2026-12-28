@@ -9,7 +9,7 @@ Chunky buttons, a real 10-band EQ and classic `.wsz` skins, playing the music fi
 
 **English** | [Español](README.es.md)
 
-[![Download](https://img.shields.io/badge/Download-latest-2EA44F?style=for-the-badge&logo=github&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Buy me a beer with PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20Buy%20me%20a%20beer-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
+[![Download Windows](https://img.shields.io/badge/Download-Windows-0078D4?style=for-the-badge)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/tag/windows-v0.1.1) [![Download Android](https://img.shields.io/badge/Download-Android-2EA44F?style=for-the-badge&logo=android&logoColor=white)](https://github.com/juanitoduran171/DurAmp-Pixel-Player/releases/latest) [![Buy me a beer with PayPal](https://img.shields.io/badge/%F0%9F%8D%BA%20Buy%20me%20a%20beer-PayPal-0070BA?style=for-the-badge&logo=paypal&logoColor=white)](https://paypal.me/juanitoduranp)
 
 <img src="images/main.png" width="30%" alt="Main window with cover, synced lyrics and track list"> <img src="images/eq.png" width="30%" alt="10-band equalizer"> <img src="images/analyzer.png" width="30%" alt="Hidden spectrum analyzer">
 
